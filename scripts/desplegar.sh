@@ -14,7 +14,8 @@ if [ -f "$CLAVES" ]; then source "$CLAVES"; fi
 : "${ALERT_EMAIL:?Defina ALERT_EMAIL=correo@dominio para las alertas}"
 CLAVE_ELFO="${CLAVE_ELFO:-elfo-$(openssl rand -hex 4)}"
 CLAVE_SANTA="${CLAVE_SANTA:-santa-$(openssl rand -hex 6)}"
-printf 'ALERT_EMAIL=%q\nCLAVE_ELFO=%q\nCLAVE_SANTA=%q\n' "$ALERT_EMAIL" "$CLAVE_ELFO" "$CLAVE_SANTA" > "$CLAVES"
+DOMINIO="${DOMINIO:-}"; CERT_ARN="${CERT_ARN:-}"
+printf 'ALERT_EMAIL=%q\nCLAVE_ELFO=%q\nCLAVE_SANTA=%q\nDOMINIO=%q\nCERT_ARN=%q\n' "$ALERT_EMAIL" "$CLAVE_ELFO" "$CLAVE_SANTA" "$DOMINIO" "$CERT_ARN" > "$CLAVES"
 chmod 600 "$CLAVES"
 
 echo "==> 1/5 Pruebas de la logica de deteccion"
@@ -23,22 +24,22 @@ node scripts/probar-logica.mjs | tail -1
 echo "==> 2/5 Desplegando infraestructura con SAM ($STACK en $REGION). CloudFront tarda ~5 min la primera vez."
 sam deploy --template-file template.yaml --stack-name "$STACK" --region "$REGION" \
   --resolve-s3 --capabilities CAPABILITY_IAM --no-confirm-changeset --no-fail-on-empty-changeset \
-  --parameter-overrides "AlertEmail=$ALERT_EMAIL" "ClaveElfo=$CLAVE_ELFO" "ClaveSanta=$CLAVE_SANTA"
+  --parameter-overrides "AlertEmail=$ALERT_EMAIL" "ClaveElfo=$CLAVE_ELFO" "ClaveSanta=$CLAVE_SANTA" "DominioWeb=$DOMINIO" "CertificadoArn=$CERT_ARN"
 
 out() { aws cloudformation describe-stacks --stack-name "$STACK" --region "$REGION" --query "Stacks[0].Outputs[?OutputKey=='$1'].OutputValue" --output text; }
 API_URL=$(out ApiUrl); WEB_URL=$(out WebUrl); WEB_BUCKET=$(out BucketWeb)
 TABLA=$(out TablaSolicitudes); VAULT=$(out BackupVault); ROL_BACKUP=$(out BackupRoleArn)
+EVIDENCIAS=$(out BucketEvidencias); CF_DOMINIO=$(out CloudFrontDominio)
 
 echo "==> 3/5 Publicando la web en S3 (servida por CloudFront)"
 echo "window.CONFIG = { API_URL: '$API_URL' };" > web/config.js
 aws s3 sync web "s3://$WEB_BUCKET" --delete --region "$REGION"
 
 echo "==> 4/5 Carga inicial firmada de los 1000 registros + manifiesto SHA-256 en S3 Object Lock"
-TOTAL=$(aws dynamodb describe-table --table-name "$TABLA" --region "$REGION" --query 'Table.ItemCount' --output text)
-if [ "${FORZAR_CARGA:-0}" = "1" ] || [ "$TOTAL" = "0" ]; then
+if [ "${FORZAR_CARGA:-0}" = "1" ] || ! aws s3api head-object --bucket "$EVIDENCIAS" --key linea-base/manifest.json --region "$REGION" >/dev/null 2>&1; then
   curl -sS -X POST "$API_URL/admin/reiniciar" -H "x-clave: $CLAVE_SANTA" -H 'content-type: application/json' -d '{"limpiar_incidentes":true}'; echo
 else
-  echo "   La tabla ya tiene datos (ItemCount=$TOTAL, aprox.). Use FORZAR_CARGA=1 para recargar."
+  echo "   Ya existe la linea base (datos cargados). Use FORZAR_CARGA=1 para recargar."
 fi
 
 echo "==> 5/5 Respaldo bajo demanda en AWS Backup (boveda con Vault Lock) + backup nativo de DynamoDB"
@@ -57,5 +58,6 @@ cat <<EOF
  Clave Santa    : $CLAVE_SANTA
  Claves guardadas en $CLAVES (no se suben a git)
  IMPORTANTE: confirme la suscripcion SNS en el correo $ALERT_EMAIL
+$( [ -n "$DOMINIO" ] && [ -n "$CERT_ARN" ] && printf '%s\n' " CLOUDFLARE: CNAME  $DOMINIO  ->  $CF_DOMINIO  (DNS only, nube GRIS)" )
 =====================================================================
 EOF

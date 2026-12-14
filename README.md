@@ -57,6 +57,7 @@ flowchart LR
 | **SNS** | Correo de alerta inmediato a Santa | Notificación desacoplada |
 | **AWS Backup** | Plan diario + backup bajo demanda en una bóveda con **Vault Lock** | Recuperación ante destrucción total, protegida contra borrado |
 | **Amazon Bedrock (Claude)** | "Elfo forense": redacta el informe del incidente en lenguaje natural | Comunica el impacto a personas no técnicas |
+| **ACM** (opcional) | Certificado TLS del dominio propio en CloudFront | Gratuito y con renovación automática |
 | **IAM** | Mínimo privilegio por función. El simulador del Grinch **no** puede leer el secreto | Demuestra el modelo de amenaza |
 | **X-Ray** | Trazas de todas las Lambdas | Diagnóstico |
 
@@ -119,6 +120,14 @@ El script:
 
 Al terminar muestra la URL y las claves de **Elfo** y **Santa**. Las claves se guardan en `~/.navidad-claves` y **no se suben a git**. Hay que **confirmar la suscripción SNS** en el correo.
 
+### Dominio propio (opcional, DNS en Cloudflare)
+Para usar `navidad.sudominio.com` en lugar de la URL de CloudFront:
+1. `DOMINIO=navidad.sudominio.com bash scripts/certificado.sh`: pide un certificado TLS gratuito en **AWS Certificate Manager** y muestra el CNAME de validación que hay que crear en Cloudflare.
+2. `bash scripts/desplegar.sh`: CloudFront queda con el alias y el certificado.
+3. En Cloudflare: `CNAME navidad → dxxxx.cloudfront.net`, con **DNS only (nube gris)**, para que el tráfico lo sirva AWS de extremo a extremo.
+
+Detalle y justificación en [docs/BITACORA.md](docs/BITACORA.md#5-dominio-propio-con-cloudflare-en-lugar-de-la-url-genérica-de-cloudfront).
+
 Otros scripts:
 - `node scripts/probar-logica.mjs`: 19 pruebas de la lógica de detección (sin AWS).
 - `bash scripts/ataque-cli.sh`: ataque real con la AWS CLI, fuera de la app.
@@ -135,6 +144,7 @@ src/lib/puro.mjs         Hash, firma HMAC, reglas y clasificación (probado loca
 src/lib/aws.mjs          Auditoría encadenada, restauración, manifiesto, incidentes
 web/                     Frontend estático (HTML + JS, sin dependencias)
 scripts/                 Despliegue, pruebas y evidencias
+docs/BITACORA.md         Registro de todo lo realizado y estado
 docs/DEFENSA.md          Justificación de decisiones, guion de demo y preguntas del jurado
 ```
 

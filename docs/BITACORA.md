@@ -1,0 +1,164 @@
+# Bitácora del proyecto: Navidad en la Nube (MEGATHLON 2026)
+
+Registro de lo que se hizo, en qué orden y por qué. Sirve para que todo el equipo entienda la solución y pueda defenderla.
+
+- **Repositorio:** https://github.com/rSamCod/Reto-AWS-Megathlon
+- **Entrega:** lunes 14/12/2026, 23:59 (UTC-5) · **Presentación:** 15/12/2026
+
+---
+
+## 1. Análisis inicial
+
+### 1.1 Material del reto
+- **Enunciado y guía** (`Guia_competidores_MEGATHLON_2026.pdf`, no se sube al repo):
+  - Aplicación web desplegada en AWS.
+  - Responder a la **modificación indebida** y a la **eliminación** de registros.
+  - Recuperar los datos **sin reconstruirlos a mano** y **comprobar su integridad**.
+  - Funcionalidad adicional con AWS.
+  - Entregar repo con README y URL antes de las 23:59. Cualquier commit posterior resta 5 puntos.
+- **Dataset** (`dataset_navidad_2026.csv`), verificado registro por registro:
+  - 1000 solicitudes, 10 columnas, sin vacíos ni IDs duplicados (`NAV-0001…NAV-1000`).
+  - 12 países y 44 ciudades; cada ciudad pertenece a un solo país.
+  - 28 regalos, cada uno con un rango de edad fijo (p. ej. Sonajero 1-2, Tableta 12-17).
+  - Cantidad: solo 1, 2 o 3. Fechas entre el 01/11 y el 13/12/2026.
+  - Estados: Pendiente 250 · En preparación 300 · Listo para envío 250 · Enviado 150 · Entregado 50.
+  - **Uso:** estas propiedades se convirtieron en las **reglas de negocio** que validan los cambios y detectan sabotajes.
+
+### 1.2 Revisión del plan original (`PLAN.md`)
+El plan era correcto en lo conceptual. Se corrigieron estos fallos técnicos antes de programar:
+
+| Problema detectado en el plan | Solución aplicada |
+|---|---|
+| El auto-revert del Guardián se volvería a disparar con sus propias escrituras (bucle) | Las restauraciones van firmadas con `origen=restauracion` y una versión mayor; el Guardián las reconoce como legítimas |
+| La firma HMAC no sirve para detectar borrados (un REMOVE no trae imagen nueva) | La app usa **borrado lógico firmado**; cualquier borrado físico es un ataque |
+| La carga inicial sin firma dispararía 1000 falsas alarmas | La carga inicial se **firma** (`origen=seed`) |
+| Un verificador que compare contra el CSV marcaría como "alterados" los cambios legítimos | El verificador comprueba **firmas** y distingue "idéntico al original" de "cambio legítimo firmado" |
+| Una cadena de hashes global se rompe con Streams en paralelo | Cadena de hashes **por registro** (Streams garantiza el orden por clave) |
+| Los canarios descuadran el conteo de 1000 | Se excluyen del conteo y de la vista de los elfos; se verifican aparte |
+| Object Lock y Vault Lock en modo compliance son irreversibles | Modo **governance** con 1 día de retención (compliance en producción) |
+| El backup "diario" no existiría antes de la demo | Backup **bajo demanda** en cada despliegue |
+| La API no permitía crear solicitudes | Se agregó el **alta** al CRUD |
+
+### 1.3 Verificación de la cuenta AWS (en el navegador y en CloudShell)
+| Punto | Resultado |
+|---|---|
+| Identidad | Usuario **root** de la cuenta `743191620308` |
+| Plan | **Pagado (PAID)**, activo, con **USD 142,71 en créditos** |
+| Región | `us-east-1` |
+| Restricciones | Ninguna: no es AWS Academy, así que todos los servicios están disponibles |
+| Bedrock | Modelos de Anthropic disponibles; se eligió **`us.anthropic.claude-haiku-5-5`** |
+| CloudShell | AWS CLI, **SAM CLI 1.171** y **Node 24** ya instalados |
+| Equipo local | Node y Git sí; AWS CLI no (no hace falta: se despliega desde CloudShell) |
+
+Recomendación de seguridad: activar MFA en el root y no crear claves de acceso de root. El despliegue desde CloudShell usa la sesión de la consola, sin claves.
+
+---
+
+## 2. Decisiones de ejecución (cómo hacerlo rápido y bien)
+1. **Todo como código con AWS SAM:** una plantilla (`template.yaml`) crea toda la arquitectura con un comando. Es reproducible y suma en el criterio de arquitectura.
+2. **Despliegue desde CloudShell clonando el repo de GitHub:** no hacen falta claves de acceso, y el repo es también la entrega.
+3. **Frontend sin frameworks** (HTML + JS): sin paso de compilación, menos riesgo de fallos.
+4. **Lambdas en Node.js 22 (arm64)** sin dependencias externas: el SDK de AWS v3 viene incluido en el runtime.
+5. **Roles con clave (Elfo/Santa)** en lugar de Cognito, por tiempo. Cognito queda documentado como mejora inmediata.
+6. **Simulador de ataques en la web**: así la demo no depende de escribir comandos, pero cada acción muestra el **comando de AWS CLI equivalente** para que el jurado vea exactamente qué se ejecuta.
+
+La justificación completa de cada decisión, el guion de demo y las respuestas al jurado están en [`DEFENSA.md`](DEFENSA.md).
+
+---
+
+## 3. Lo que se construyó
+
+### 3.1 Infraestructura (`template.yaml`)
+| Recurso | Configuración clave |
+|---|---|
+| DynamoDB `Solicitudes` | On-demand, **PITR**, **deletion protection**, **Streams NEW_AND_OLD_IMAGES**, `Retain` |
+| DynamoDB `Auditoria` | PK registro + SK `hora#secuencia`; GSI `porIncidente`; PITR; deletion protection |
+| DynamoDB `Incidentes` y `Config` | Agrupación de ataques; interruptor de auto-reparación y ventana de mantenimiento |
+| Secrets Manager | Clave HMAC de 48 caracteres generada por CloudFormation (nadie la conoce) |
+| S3 `Evidencias` | **Object Lock** (governance, 1 día), versionado, cifrado, sin acceso público |
+| SNS | Tema de alertas con suscripción por correo |
+| API Gateway HTTP API | CORS, *throttling* 25 req/s (ráfaga 50) |
+| Lambda `ApiFunction` | CRUD firmado, verificación, restauración, incidentes, Bedrock |
+| Lambda `GuardianFunction` | Disparada por Streams (lotes de 100, reintentos, bisección de lotes con error) |
+| Lambda `GrinchFunction` | Simulador; su rol IAM **solo** puede tocar la tabla, **sin acceso al secreto** |
+| Lambda `VerificadorFunction` | EventBridge Scheduler cada 5 min; publica métricas |
+| CloudWatch | Alarmas `RegistrosComprometidos` (→ SNS) y `EventosMaliciosos`, dashboard "salud de la Navidad" |
+| AWS Backup | Bóveda con **Vault Lock**, plan diario (retención 7 días), rol de servicio |
+| S3 web + CloudFront | Bucket privado con **OAC**, HTTPS, caché desactivada (la demo siempre muestra lo último) |
+| ACM + dominio propio | Opcional: certificado TLS y alias en CloudFront para el subdominio de Cloudflare (sección 5) |
+| X-Ray | Trazas en todas las Lambdas |
+
+### 3.2 Código
+| Archivo | Qué hace |
+|---|---|
+| `src/lib/puro.mjs` | Hash SHA-256 canónico, firma HMAC, reglas de negocio aprendidas del dataset, clasificación de cada evento, hash raíz, hash encadenado. **Sin AWS**: se prueba localmente |
+| `src/lib/aws.mjs` | Auditoría encadenada, último estado legítimo, restauración, verificador, manifiesto en S3, incidentes, SNS, métricas |
+| `src/guardian.mjs` | Procesa Streams: clasifica → audita → abre o actualiza el incidente → auto-repara → alerta |
+| `src/api.mjs` | Rutas de la API (ver README), validación de reglas, control optimista de versión, informe con Bedrock (con un respaldo de plantilla si Bedrock fallara) |
+| `src/grinch.mjs` | Ataques: modificar 8, eliminar 30, inyectar, tocar canario; devuelve el comando de CLI equivalente |
+| `src/verificador.mjs` | Verificación programada y métricas |
+| `web/` | Panel, gestión de solicitudes (crear, editar, borrar, historial), Centro anti-Grinch (simulador, flujo animado, incidentes, rebobinar, informe IA), Integridad (verificar, restaurar todo, evidencia de Object Lock, reiniciar demo) |
+| `scripts/desplegar.sh` | Pruebas → `sam deploy` → web a S3 → carga firmada → backup bajo demanda; muestra la URL y las claves |
+| `scripts/certificado.sh` | Pide el certificado ACM para el dominio propio y muestra el registro a crear en Cloudflare |
+| `scripts/ataque-cli.sh` | Ataque real con la AWS CLI (evidencia de que no depende del simulador) |
+| `scripts/evidencia-pitr.sh` + `hash-tabla.mjs` | Restauración PITR a una tabla nueva y comprobación de su hash raíz contra el manifiesto |
+| `scripts/probar-logica.mjs` | 19 pruebas automáticas de la lógica de detección |
+
+### 3.3 Verificaciones realizadas
+- `node scripts/probar-logica.mjs` → **19/19 pruebas superadas**, en el equipo local y en CloudShell. Cubren:
+  - Los 1000 registros cumplen las reglas.
+  - La firma se invalida al cambiar un campo o copiarla a otro registro.
+  - Se detectan modificación, borrado, inyección, canario y *replay*.
+  - Los cambios legítimos no generan alertas y el Guardián no entra en bucle.
+  - El hash raíz vuelve a coincidir tras restaurar.
+  - La cadena de auditoría detecta manipulación.
+- `sam validate --lint` en CloudShell → **plantilla válida**. Se corrigieron las advertencias W3011.
+- Sintaxis de todos los `.mjs` y scripts `.sh` revisada (`node --check`, `bash -n`).
+
+### 3.4 Historial de commits
+| Commit | Descripción |
+|---|---|
+| `ec93eeb` | Infraestructura SAM, Guardián, simulador, web y documentación de defensa |
+| `eacc912` | Finales de línea LF (para que los scripts funcionen en CloudShell) |
+| `1f180a5` | `UpdateReplacePolicy` en los recursos retenidos (lint) |
+| `420582b` | Bedrock: Claude Haiku 5.5 por defecto |
+| *(este)* | Dominio propio (ACM + CloudFront + Cloudflare), bitácora, carga inicial más robusta |
+
+---
+
+## 4. Estado y pendientes
+| Pendiente | Responsable | Nota |
+|---|---|---|
+| Elegir el subdominio y crear el certificado (sección 5) | Equipo | Requiere acceso a Cloudflare |
+| Ejecutar `scripts/desplegar.sh` en CloudShell | Equipo | Unos 8 min (CloudFront) |
+| Confirmar la suscripción SNS en el correo | Equipo | Si no, no llegan las alertas |
+| Completar `<<URL>>` e `<<Integrantes>>` en el README | Equipo | Antes de las 23:30 |
+| Ensayo completo de la demo y grabar el video plan B | Equipo | Seguir `DEFENSA.md` |
+| Grabar la evidencia de PITR (`scripts/evidencia-pitr.sh`) | Equipo | Tarda minutos; video acelerado |
+| **Último commit antes de las 23:30** y no tocar el repo después | Todos | Un commit posterior resta 5 puntos |
+
+---
+
+## 5. Dominio propio con Cloudflare (en lugar de la URL genérica de CloudFront)
+
+**Sí se puede.** La URL `dxxxx.cloudfront.net` se reemplaza por un subdominio propio, por ejemplo `navidad.sudominio.com`, manteniendo HTTPS. Cómo funciona:
+
+```
+Navegador → navidad.sudominio.com (DNS en Cloudflare, CNAME) → CloudFront (certificado ACM) → S3 privado
+```
+
+1. **Certificado TLS gratuito de AWS Certificate Manager (ACM)** en `us-east-1` (CloudFront lo exige en esa región). Se valida por DNS con un registro CNAME en Cloudflare:
+   ```bash
+   DOMINIO=navidad.sudominio.com bash scripts/certificado.sh
+   ```
+   El script muestra el CNAME de validación y espera a que ACM emita el certificado (1-5 minutos después de crear el registro).
+2. **Desplegar** con el dominio. El script recuerda el dominio y el certificado:
+   ```bash
+   ALERT_EMAIL=correo@dominio bash scripts/desplegar.sh
+   ```
+3. **En Cloudflare**, crear el registro que indica el script al final:
+   `CNAME  navidad  →  dxxxx.cloudfront.net`, con proxy **DNS only (nube gris)**.
+
+**¿Por qué "DNS only" y no el proxy naranja de Cloudflare?** Con el proxy activo, Cloudflare termina el TLS y vuelve a conectarse a CloudFront. Eso añade un segundo CDN, complica los certificados y los encabezados, y saca a AWS del camino del tráfico. Con "DNS only", **AWS sirve todo** (CloudFront + ACM): es la arquitectura que se defiende ante el jurado y suma un servicio más (ACM). Cloudflare solo resuelve el nombre.
+
+**Solo la web usa el dominio.** La API sigue en la URL de API Gateway: el usuario no la ve, porque solo la usa el JavaScript de la página.

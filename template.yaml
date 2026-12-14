@@ -23,6 +23,19 @@ Parameters:
     Type: String
     Default: us.anthropic.claude-haiku-5-5
     Description: Modelo/perfil de inferencia de Bedrock para el informe forense.
+  DominioWeb:
+    Type: String
+    Default: ''
+    Description: (Opcional) Dominio propio para la web, p. ej. navidad.midominio.com (DNS en Cloudflare).
+  CertificadoArn:
+    Type: String
+    Default: ''
+    Description: (Opcional) ARN del certificado ACM en us-east-1 para DominioWeb (scripts/certificado.sh).
+
+Conditions:
+  TieneDominio: !And
+    - !Not [!Equals [!Ref DominioWeb, '']]
+    - !Not [!Equals [!Ref CertificadoArn, '']]
 
 Globals:
   Function:
@@ -351,6 +364,13 @@ Resources:
       DistributionConfig:
         Enabled: true
         Comment: Navidad en la Nube
+        Aliases: !If [TieneDominio, [!Ref DominioWeb], !Ref AWS::NoValue]
+        ViewerCertificate: !If
+          - TieneDominio
+          - AcmCertificateArn: !Ref CertificadoArn
+            SslSupportMethod: sni-only
+            MinimumProtocolVersion: TLSv1.2_2021
+          - !Ref AWS::NoValue
         DefaultRootObject: index.html
         HttpVersion: http2
         Origins:
@@ -383,7 +403,10 @@ Outputs:
   ApiUrl:
     Value: !Sub 'https://${HttpApi}.execute-api.${AWS::Region}.amazonaws.com'
   WebUrl:
-    Value: !Sub 'https://${WebDistribution.DomainName}'
+    Value: !If [TieneDominio, !Sub 'https://${DominioWeb}', !Sub 'https://${WebDistribution.DomainName}']
+  CloudFrontDominio:
+    Description: Destino del CNAME en Cloudflare
+    Value: !GetAtt WebDistribution.DomainName
   BucketWeb:
     Value: !Ref BucketWeb
   DistributionId:
