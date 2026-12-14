@@ -77,6 +77,7 @@ Resources:
   TablaAuditoria:
     Type: AWS::DynamoDB::Table
     DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Properties:
       BillingMode: PAY_PER_REQUEST
       DeletionProtectionEnabled: true
@@ -119,6 +120,7 @@ Resources:
   BucketEvidencias:
     Type: AWS::S3::Bucket
     DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Properties:
       ObjectLockEnabled: true
       VersioningConfiguration: { Status: Enabled }
