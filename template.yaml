@@ -1,0 +1,400 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  Navidad en la Nube - MEGATHLON 2026. Gestion de solicitudes navidenas con
+  deteccion de sabotaje (DynamoDB Streams + firma HMAC), recuperacion granular
+  (auditoria inmutable), PITR, AWS Backup y verificacion criptografica de integridad.
+
+Parameters:
+  AlertEmail:
+    Type: String
+    Description: Correo que recibe las alertas del Guardian (hay que confirmar la suscripcion).
+  ClaveElfo:
+    Type: String
+    NoEcho: true
+    MinLength: 6
+    Description: Clave del rol Elfo (operador, CRUD).
+  ClaveSanta:
+    Type: String
+    NoEcho: true
+    MinLength: 6
+    Description: Clave del rol Santa (administrador, restauracion y simulador).
+  BedrockModelId:
+    Type: String
+    Default: us.anthropic.claude-haiku-4-5-20251001-v1:0
+    Description: Modelo/perfil de inferencia de Bedrock para el informe forense.
+
+Globals:
+  Function:
+    Runtime: nodejs22.x
+    Architectures: [arm64]
+    MemorySize: 512
+    Timeout: 29
+    CodeUri: src/
+    Tracing: Active
+    Environment:
+      Variables:
+        TABLA_SOLICITUDES: !Ref TablaSolicitudes
+        TABLA_AUDITORIA: !Ref TablaAuditoria
+        TABLA_INCIDENTES: !Ref TablaIncidentes
+        TABLA_CONFIG: !Ref TablaConfig
+        BUCKET_EVIDENCIAS: !Ref BucketEvidencias
+        TOPIC_ALERTAS: !Ref TopicAlertas
+        SECRETO_FIRMA: !Ref SecretoFirma
+        CLAVE_ELFO: !Ref ClaveElfo
+        CLAVE_SANTA: !Ref ClaveSanta
+        BEDROCK_MODEL_ID: !Ref BedrockModelId
+
+Resources:
+  # ---------------------------------------------------------------- Secretos
+  SecretoFirma:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Description: Clave HMAC con la que la aplicacion firma cada escritura legitima.
+      GenerateSecretString:
+        PasswordLength: 48
+        ExcludePunctuation: true
+
+  # ---------------------------------------------------------------- Datos
+  TablaSolicitudes:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      DeletionProtectionEnabled: true
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      StreamSpecification:
+        StreamViewType: NEW_AND_OLD_IMAGES
+      AttributeDefinitions:
+        - { AttributeName: id_solicitud, AttributeType: S }
+      KeySchema:
+        - { AttributeName: id_solicitud, KeyType: HASH }
+      Tags:
+        - { Key: proyecto, Value: navidad-en-la-nube }
+
+  TablaAuditoria:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      DeletionProtectionEnabled: true
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      AttributeDefinitions:
+        - { AttributeName: id_solicitud, AttributeType: S }
+        - { AttributeName: sk, AttributeType: S }
+        - { AttributeName: incidente_id, AttributeType: S }
+      KeySchema:
+        - { AttributeName: id_solicitud, KeyType: HASH }
+        - { AttributeName: sk, KeyType: RANGE }
+      GlobalSecondaryIndexes:
+        - IndexName: porIncidente
+          KeySchema:
+            - { AttributeName: incidente_id, KeyType: HASH }
+            - { AttributeName: sk, KeyType: RANGE }
+          Projection: { ProjectionType: ALL }
+
+  TablaIncidentes:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - { AttributeName: incidente_id, AttributeType: S }
+      KeySchema:
+        - { AttributeName: incidente_id, KeyType: HASH }
+
+  TablaConfig:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - { AttributeName: pk, AttributeType: S }
+      KeySchema:
+        - { AttributeName: pk, KeyType: HASH }
+
+  # Linea base y evidencias inmutables (WORM). Modo GOVERNANCE para el reto;
+  # en produccion: COMPLIANCE (ni root puede borrar durante la retencion).
+  BucketEvidencias:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    Properties:
+      ObjectLockEnabled: true
+      VersioningConfiguration: { Status: Enabled }
+      ObjectLockConfiguration:
+        ObjectLockEnabled: Enabled
+        Rule:
+          DefaultRetention: { Mode: GOVERNANCE, Days: 1 }
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault: { SSEAlgorithm: AES256 }
+
+  # ---------------------------------------------------------------- Alertas
+  TopicAlertas:
+    Type: AWS::SNS::Topic
+    Properties:
+      DisplayName: Guardian del Polo Norte
+      Subscription:
+        - { Protocol: email, Endpoint: !Ref AlertEmail }
+
+  # ---------------------------------------------------------------- API
+  HttpApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      CorsConfiguration:
+        AllowOrigins: ['*']
+        AllowMethods: [GET, POST, PUT, DELETE, OPTIONS]
+        AllowHeaders: [content-type, x-clave]
+      DefaultRouteSettings:
+        ThrottlingBurstLimit: 50
+        ThrottlingRateLimit: 25
+
+  ApiFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Description: API del taller (CRUD firmado, verificador, restauracion, incidentes, informe IA)
+      Handler: api.handler
+      Policies:
+        - DynamoDBCrudPolicy: { TableName: !Ref TablaSolicitudes }
+        - DynamoDBCrudPolicy: { TableName: !Ref TablaAuditoria }
+        - DynamoDBCrudPolicy: { TableName: !Ref TablaIncidentes }
+        - DynamoDBCrudPolicy: { TableName: !Ref TablaConfig }
+        - S3CrudPolicy: { BucketName: !Ref BucketEvidencias }
+        - AWSSecretsManagerGetSecretValuePolicy: { SecretArn: !Ref SecretoFirma }
+        - SNSPublishMessagePolicy: { TopicName: !GetAtt TopicAlertas.TopicName }
+        - Statement:
+            - Effect: Allow
+              Action: [bedrock:InvokeModel, bedrock:Converse]
+              Resource: '*'
+            - Effect: Allow
+              Action: [aws-marketplace:ViewSubscriptions, aws-marketplace:Subscribe]
+              Resource: '*'
+      Events:
+        Todo:
+          Type: HttpApi
+          Properties: { ApiId: !Ref HttpApi, Path: '/{proxy+}', Method: ANY }
+
+  # El Guardian procesa CADA cambio de la tabla, venga de la app, la consola o la CLI.
+  GuardianFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Description: Guardian - clasifica cada cambio (firma + reglas), audita, alerta y auto-repara
+      Handler: guardian.handler
+      Timeout: 120
+      Policies:
+        - DynamoDBCrudPolicy: { TableName: !Ref TablaSolicitudes }
+        - DynamoDBCrudPolicy: { TableName: !Ref TablaAuditoria }
+        - DynamoDBCrudPolicy: { TableName: !Ref TablaIncidentes }
+        - DynamoDBCrudPolicy: { TableName: !Ref TablaConfig }
+        - S3ReadPolicy: { BucketName: !Ref BucketEvidencias }
+        - AWSSecretsManagerGetSecretValuePolicy: { SecretArn: !Ref SecretoFirma }
+        - SNSPublishMessagePolicy: { TopicName: !GetAtt TopicAlertas.TopicName }
+      Events:
+        Cambios:
+          Type: DynamoDB
+          Properties:
+            Stream: !GetAtt TablaSolicitudes.StreamArn
+            StartingPosition: LATEST
+            BatchSize: 100
+            MaximumBatchingWindowInSeconds: 1
+            ParallelizationFactor: 1
+            MaximumRetryAttempts: 5
+            BisectBatchOnFunctionError: true
+
+  # Simulador del Grinch: actua DIRECTAMENTE sobre DynamoDB (como con credenciales robadas),
+  # sin pasar por la API y SIN acceso a la clave de firma.
+  GrinchFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Description: Simulador del Grinch - escribe directo en DynamoDB sin la clave de firma
+      Handler: grinch.handler
+      Environment:
+        Variables:
+          SECRETO_FIRMA: ''
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: [dynamodb:Scan, dynamodb:GetItem, dynamodb:UpdateItem, dynamodb:DeleteItem, dynamodb:PutItem]
+              Resource: !GetAtt TablaSolicitudes.Arn
+      Events:
+        Ataque:
+          Type: HttpApi
+          Properties: { ApiId: !Ref HttpApi, Path: '/grinch/{tipo}', Method: POST }
+
+  VerificadorFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Description: Verificador programado de integridad (firmas + manifiesto SHA-256)
+      Handler: verificador.handler
+      Policies:
+        - DynamoDBReadPolicy: { TableName: !Ref TablaSolicitudes }
+        - S3ReadPolicy: { BucketName: !Ref BucketEvidencias }
+        - AWSSecretsManagerGetSecretValuePolicy: { SecretArn: !Ref SecretoFirma }
+      Events:
+        CadaCincoMinutos:
+          Type: ScheduleV2
+          Properties:
+            ScheduleExpression: rate(5 minutes)
+
+  # ---------------------------------------------------------------- Observabilidad
+  AlarmaIntegridad:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: Hay registros comprometidos segun el verificador programado
+      Namespace: PoloNorte
+      MetricName: RegistrosComprometidos
+      Statistic: Maximum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref TopicAlertas]
+
+  AlarmaAtaques:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: El Guardian detecto eventos maliciosos
+      Namespace: PoloNorte
+      MetricName: EventosMaliciosos
+      Statistic: Sum
+      Period: 60
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+
+  Dashboard:
+    Type: AWS::CloudWatch::Dashboard
+    Properties:
+      DashboardName: !Sub 'salud-de-la-navidad-${AWS::StackName}'
+      DashboardBody: !Sub |
+        {"widgets":[
+          {"type":"metric","x":0,"y":0,"width":8,"height":6,"properties":{"title":"Integridad (%)","region":"${AWS::Region}","stat":"Minimum","period":300,"metrics":[["PoloNorte","IntegridadPct"]]}},
+          {"type":"metric","x":8,"y":0,"width":8,"height":6,"properties":{"title":"Registros comprometidos","region":"${AWS::Region}","stat":"Maximum","period":300,"metrics":[["PoloNorte","RegistrosComprometidos"]]}},
+          {"type":"metric","x":16,"y":0,"width":8,"height":6,"properties":{"title":"Eventos maliciosos / reparados","region":"${AWS::Region}","stat":"Sum","period":60,"metrics":[["PoloNorte","EventosMaliciosos"],["PoloNorte","EventosReparados"]]}}
+        ]}
+
+  # ---------------------------------------------------------------- AWS Backup
+  BackupVault:
+    Type: AWS::Backup::BackupVault
+    Properties:
+      BackupVaultName: !Sub 'boveda-polo-norte-${AWS::StackName}'
+      LockConfiguration:
+        MinRetentionDays: 1   # Vault Lock en modo governance (sin ChangeableForDays)
+
+  BackupPlan:
+    Type: AWS::Backup::BackupPlan
+    Properties:
+      BackupPlan:
+        BackupPlanName: !Sub 'plan-polo-norte-${AWS::StackName}'
+        BackupPlanRule:
+          - RuleName: diario
+            TargetBackupVault: !Ref BackupVault
+            ScheduleExpression: cron(0 5 * * ? *)
+            Lifecycle: { DeleteAfterDays: 7 }
+
+  BackupRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: backup.amazonaws.com }
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSBackupServiceRolePolicyForBackup
+        - arn:aws:iam::aws:policy/service-role/AWSBackupServiceRolePolicyForRestores
+
+  BackupSelection:
+    Type: AWS::Backup::BackupSelection
+    Properties:
+      BackupPlanId: !Ref BackupPlan
+      BackupSelection:
+        SelectionName: tablas-navidad
+        IamRoleArn: !GetAtt BackupRole.Arn
+        Resources:
+          - !GetAtt TablaSolicitudes.Arn
+          - !GetAtt TablaAuditoria.Arn
+
+  # ---------------------------------------------------------------- Web (S3 privado + CloudFront)
+  BucketWeb:
+    Type: AWS::S3::Bucket
+    Properties:
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+
+  WebOAC:
+    Type: AWS::CloudFront::OriginAccessControl
+    Properties:
+      OriginAccessControlConfig:
+        Name: !Sub 'oac-${AWS::StackName}'
+        OriginAccessControlOriginType: s3
+        SigningBehavior: always
+        SigningProtocol: sigv4
+
+  WebDistribution:
+    Type: AWS::CloudFront::Distribution
+    Properties:
+      DistributionConfig:
+        Enabled: true
+        Comment: Navidad en la Nube
+        DefaultRootObject: index.html
+        HttpVersion: http2
+        Origins:
+          - Id: web
+            DomainName: !GetAtt BucketWeb.RegionalDomainName
+            S3OriginConfig: { OriginAccessIdentity: '' }
+            OriginAccessControlId: !GetAtt WebOAC.Id
+        DefaultCacheBehavior:
+          TargetOriginId: web
+          ViewerProtocolPolicy: redirect-to-https
+          CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad   # CachingDisabled (demo siempre fresca)
+          Compress: true
+
+  BucketWebPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref BucketWeb
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: cloudfront.amazonaws.com }
+            Action: s3:GetObject
+            Resource: !Sub '${BucketWeb.Arn}/*'
+            Condition:
+              StringEquals:
+                AWS:SourceArn: !Sub 'arn:aws:cloudfront::${AWS::AccountId}:distribution/${WebDistribution}'
+
+Outputs:
+  ApiUrl:
+    Value: !Sub 'https://${HttpApi}.execute-api.${AWS::Region}.amazonaws.com'
+  WebUrl:
+    Value: !Sub 'https://${WebDistribution.DomainName}'
+  BucketWeb:
+    Value: !Ref BucketWeb
+  DistributionId:
+    Value: !Ref WebDistribution
+  BucketEvidencias:
+    Value: !Ref BucketEvidencias
+  TablaSolicitudes:
+    Value: !Ref TablaSolicitudes
+  TablaAuditoria:
+    Value: !Ref TablaAuditoria
+  BackupVault:
+    Value: !Ref BackupVault
+  BackupRoleArn:
+    Value: !GetAtt BackupRole.Arn
+  ApiFunctionName:
+    Value: !Ref ApiFunction

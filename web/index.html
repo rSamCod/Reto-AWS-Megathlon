@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Navidad en la Nube · Taller del Polo Norte</title>
+  <link rel="stylesheet" href="estilos.css">
+  <script src="config.js"></script>
+</head>
+<body>
+<header class="barra">
+  <div class="marca">🎄 <strong>Navidad en la Nube</strong> <span class="sub">Taller del Polo Norte · AWS</span></div>
+  <nav id="pestanas">
+    <button data-vista="panel" class="activa">Panel</button>
+    <button data-vista="solicitudes">Solicitudes</button>
+    <button data-vista="seguridad">Centro anti-Grinch</button>
+    <button data-vista="integridad">Integridad y evidencias</button>
+  </nav>
+  <div class="sesion"><span id="rol" class="insignia">Público</span><button id="btnClave" class="sec">Ingresar clave</button></div>
+</header>
+
+<main>
+  <!-- PANEL -->
+  <section id="v-panel" class="vista activa">
+    <div class="kpis" id="kpis"></div>
+    <div class="dos">
+      <div class="tarjeta"><h3>Entregas por estado</h3><div id="graf-estado" class="barras"></div></div>
+      <div class="tarjeta"><h3>Solicitudes por país</h3><div id="graf-pais" class="barras"></div></div>
+    </div>
+  </section>
+
+  <!-- SOLICITUDES -->
+  <section id="v-solicitudes" class="vista">
+    <div class="filtros">
+      <input id="f-texto" placeholder="Buscar por ID, nombre, ciudad o regalo">
+      <select id="f-pais"><option value="">Todos los países</option></select>
+      <select id="f-estado"><option value="">Todos los estados</option></select>
+      <label class="chk"><input type="checkbox" id="f-compro"> Solo comprometidos</label>
+      <button id="btnNueva">+ Nueva solicitud</button>
+    </div>
+    <div class="tabla-cont"><table id="tabla"><thead><tr>
+      <th>ID</th><th>Destinatario</th><th>Edad</th><th>País / Ciudad</th><th>Regalo</th><th>Cant.</th><th>Fecha</th><th>Estado</th><th>Firma</th><th></th>
+    </tr></thead><tbody></tbody></table></div>
+    <div class="paginacion"><button id="pAnt" class="sec">◀</button><span id="pInfo"></span><button id="pSig" class="sec">▶</button></div>
+  </section>
+
+  <!-- SEGURIDAD -->
+  <section id="v-seguridad" class="vista">
+    <div class="flujo" id="flujo">
+      <div data-paso="ataque">😈<b>1. Ataque</b><small>Escritura directa en DynamoDB</small></div>
+      <div data-paso="stream">📡<b>2. DynamoDB Streams</b><small>Captura TODO cambio</small></div>
+      <div data-paso="guardian">🛡️<b>3. Lambda Guardián</b><small>Firma HMAC + reglas</small></div>
+      <div data-paso="alerta">🔔<b>4. Auditoría + SNS</b><small>Registro encadenado y alerta</small></div>
+      <div data-paso="repara">🔁<b>5. Recuperación</b><small>Último estado legítimo</small></div>
+      <div data-paso="verifica">✅<b>6. Verificación</b><small>SHA-256 vs manifiesto</small></div>
+    </div>
+    <div class="dos">
+      <div class="tarjeta">
+        <h3>Simulador del Grinch <span class="nota">(solo Santa)</span></h3>
+        <p class="ayuda">Cada botón invoca la Lambda <code>GrinchFunction</code>, que escribe <b>directamente en DynamoDB</b> con un rol IAM sin acceso a la clave de firma, igual que alguien con credenciales robadas usando la consola o la AWS CLI. Abajo se muestra el comando equivalente de cada acción.</p>
+        <div class="ataques">
+          <button class="peligro" data-ataque="modificar">✏️ Modificar 8 registros</button>
+          <button class="peligro" data-ataque="eliminar">🗑️ Eliminar 30 registros</button>
+          <button class="peligro" data-ataque="inyectar">💉 Inyectar solicitud falsa</button>
+          <button class="peligro" data-ataque="canario">🐤 Tocar un canario</button>
+        </div>
+        <div class="interruptor">
+          <label><input type="checkbox" id="autorep"> <b>Auto-reparación</b> del Guardián</label>
+          <span class="ayuda" id="autorep-txt"></span>
+        </div>
+        <h4>Terminal del Grinch</h4>
+        <pre id="terminal" class="terminal">Esperando ataque…</pre>
+      </div>
+      <div class="tarjeta">
+        <h3>Incidentes detectados <button id="btnRefInc" class="sec mini">↻</button></h3>
+        <div id="incidentes"></div>
+        <div id="detalleInc"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- INTEGRIDAD -->
+  <section id="v-integridad" class="vista">
+    <div class="acciones">
+      <button id="btnVerificar">🔍 Verificar integridad ahora</button>
+      <button id="btnRestTodo" class="ok">🔁 Restaurar todo lo comprometido</button>
+      <button id="btnReiniciar" class="sec">♻️ Reiniciar datos de la demo</button>
+      <button id="btnAlerta" class="sec">🔔 Probar alerta SNS</button>
+    </div>
+    <div id="resVerif"></div>
+    <div class="tarjeta"><h3>Línea base inmutable (S3 Object Lock)</h3><div id="evidencia"></div></div>
+  </section>
+</main>
+
+<dialog id="dlg"><form method="dialog" id="dlgForm"></form></dialog>
+<div id="toast"></div>
+<script src="app.js"></script>
+</body>
+</html>

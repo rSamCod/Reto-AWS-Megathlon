@@ -1,0 +1,8 @@
+.obsidian/
+node_modules/
+.aws-sam/
+samconfig.toml
+*.log
+.env
+web/config.js
+Guia_competidores_MEGATHLON_2026.pdf
