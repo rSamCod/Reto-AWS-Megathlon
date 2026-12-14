@@ -21,10 +21,13 @@ chmod 600 "$CLAVES"
 echo "==> 1/5 Pruebas de la logica de deteccion"
 node scripts/probar-logica.mjs | tail -1
 
+PARAMS=("AlertEmail=$ALERT_EMAIL" "ClaveElfo=$CLAVE_ELFO" "ClaveSanta=$CLAVE_SANTA")
+if [ -n "$DOMINIO" ] && [ -n "$CERT_ARN" ]; then PARAMS+=("DominioWeb=$DOMINIO" "CertificadoArn=$CERT_ARN"); fi
+
 echo "==> 2/5 Desplegando infraestructura con SAM ($STACK en $REGION). CloudFront tarda ~5 min la primera vez."
 sam deploy --template-file template.yaml --stack-name "$STACK" --region "$REGION" \
   --resolve-s3 --capabilities CAPABILITY_IAM --no-confirm-changeset --no-fail-on-empty-changeset \
-  --parameter-overrides "AlertEmail=$ALERT_EMAIL" "ClaveElfo=$CLAVE_ELFO" "ClaveSanta=$CLAVE_SANTA" "DominioWeb=$DOMINIO" "CertificadoArn=$CERT_ARN"
+  --parameter-overrides "${PARAMS[@]}"
 
 out() { aws cloudformation describe-stacks --stack-name "$STACK" --region "$REGION" --query "Stacks[0].Outputs[?OutputKey=='$1'].OutputValue" --output text; }
 API_URL=$(out ApiUrl); WEB_URL=$(out WebUrl); WEB_BUCKET=$(out BucketWeb)
