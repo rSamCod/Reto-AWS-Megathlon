@@ -190,6 +190,10 @@ Resources:
             - Effect: Allow
               Action: [aws-marketplace:ViewSubscriptions, aws-marketplace:Subscribe]
               Resource: '*'
+            # Sin este permiso HeadObject no devuelve el modo ni la fecha de Object Lock (evidencia de inmutabilidad)
+            - Effect: Allow
+              Action: [s3:GetObjectRetention, s3:GetObjectVersion]
+              Resource: !Sub '${BucketEvidencias.Arn}/*'
       Events:
         Todo:
           Type: HttpApi
