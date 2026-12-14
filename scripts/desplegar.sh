@@ -21,7 +21,8 @@ chmod 600 "$CLAVES"
 echo "==> 1/5 Pruebas de la logica de deteccion"
 node scripts/probar-logica.mjs | tail -1
 
-PARAMS=("AlertEmail=$ALERT_EMAIL" "ClaveElfo=$CLAVE_ELFO" "ClaveSanta=$CLAVE_SANTA")
+# El modelo se pasa siempre: si no, CloudFormation reutiliza el valor del despliegue anterior
+PARAMS=("AlertEmail=$ALERT_EMAIL" "ClaveElfo=$CLAVE_ELFO" "ClaveSanta=$CLAVE_SANTA" "BedrockModelId=${BEDROCK_MODEL_ID:-us.anthropic.claude-haiku-4-5-20251001-v1:0}")
 if [ -n "$DOMINIO" ] && [ -n "$CERT_ARN" ]; then PARAMS+=("DominioWeb=$DOMINIO" "CertificadoArn=$CERT_ARN"); fi
 
 echo "==> 2/5 Desplegando infraestructura con SAM ($STACK en $REGION). CloudFront tarda ~5 min la primera vez."
