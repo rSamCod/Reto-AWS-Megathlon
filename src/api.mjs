@@ -159,6 +159,10 @@ async function informe(incId) {
 // ------------------------------------------------------------------ Router
 export async function handler(event) {
   const metodo = event.requestContext?.http?.method;
+  // Preflight CORS: la ruta ANY /{proxy+} tambien recibe OPTIONS
+  if (metodo === 'OPTIONS') {
+    return { statusCode: 204, headers: { 'access-control-allow-origin': '*', 'access-control-allow-methods': 'GET,POST,PUT,DELETE,OPTIONS', 'access-control-allow-headers': 'content-type,x-clave', 'access-control-max-age': '600' }, body: '' };
+  }
   const ruta = (event.rawPath || '/').replace(/\/+$/, '') || '/';
   const p = ruta.split('/').filter(Boolean).map(decodeURIComponent);
   const r = rol(event);
