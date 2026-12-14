@@ -128,6 +128,9 @@ La justificación completa de cada decisión, el guion de demo y las respuestas 
 | `a6ed8a0` | Bedrock con Claude Haiku 4.5; URL pública en el README; bitácora del despliegue |
 | `ed7eec6` | Permiso `s3:GetObjectRetention` para mostrar el bloqueo de Object Lock |
 | `fa0ba97` | `desplegar.sh` pasa siempre `BedrockModelId` |
+| `7d89b40` | Bitácora: prueba de punta a punta en producción y estado de Bedrock |
+| `3768227` | Web: rediseño navideño (árbol de integridad, aurora reactiva, nieve) |
+| `ee5774b` | Web: informe de Bedrock en Markdown seguro; bitácora del rediseño |
 
 ---
 
@@ -187,12 +190,27 @@ No se modificó ningún registro existente (`api`, `app` y `mail` siguen apuntan
 | Informe forense | Generado (plantilla local; Bedrock pendiente del formulario de Anthropic) |
 | Web en `https://navidad.daynetlabs.com` | Carga por HTTPS con el certificado ACM; panel, incidentes y evidencias muestran los datos reales |
 
+### Costos reales (consultado el 14/12 en Billing)
+- Factura estimada de diciembre: **USD 0,00** (los créditos de la cuenta, USD 142,71, cubren el consumo). El uso del día tarda hasta 24 h en aparecer.
+- Estimación para los 2 días que vive la app: **USD 0,10 a 0,50**. Único cargo fijo: Secrets Manager (USD 0,40/mes, prorrateado por horas ≈ USD 0,03). DynamoDB, Lambda, API Gateway, CloudFront, S3, SNS, EventBridge y CloudWatch quedan en céntimos o dentro de la capa gratuita. Bedrock ≈ USD 0,01 por informe.
+
+### Limpieza después de la presentación (no antes del 15/12 17:32, cuando vence Object Lock)
+`delete-stack` **no** borra lo que se protegió a propósito contra el Grinch:
+1. Tablas DynamoDB (`Retain` + *deletion protection*): quitar la protección y borrarlas.
+2. Bucket de evidencias (Object Lock GOVERNANCE hasta el 15/12 17:32): vaciar versiones y borrar.
+3. Bóveda de AWS Backup: los puntos de recuperación caducan a los 7 días (o borrarlos pasado 1 día) y luego la bóveda.
+4. Backups nativos de DynamoDB creados por cada despliegue (6).
+5. Bucket `aws-sam-cli-managed-default`, certificado ACM (gratis) y los dos CNAME de Cloudflare (`navidad` y el de validación).
+
+### Claves de la demo
+Las claves Elfo y Santa se generaron en el primer despliegue y viven solo en `~/.navidad-claves` de CloudShell (fuera de git). El equipo las tiene por chat. Para verlas: `cat ~/.navidad-claves`.
+
 ## 5. Estado y pendientes
 | Pendiente | Responsable | Nota |
 |---|---|---|
 | Confirmar la suscripción SNS en el correo | Equipo | Si no, no llegan las alertas |
 | Completar `<<Integrantes>>` en el README | Equipo | Antes de las 23:30 |
-| Ensayo completo de la demo y grabar el video plan B | Equipo | Seguir `DEFENSA.md` |
+| Ensayo completo de la demo y grabar el video plan B | Equipo | Seguir `DEFENSA.md`; incluir un ataque real desde la web con la clave de Santa para ver el árbol |
 | Grabar la evidencia de PITR (`scripts/evidencia-pitr.sh`) | Equipo | Tarda minutos; video acelerado |
 | **Último commit antes de las 23:30** y no tocar el repo después | Todos | Un commit posterior resta 5 puntos |
 

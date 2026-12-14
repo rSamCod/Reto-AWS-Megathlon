@@ -165,7 +165,7 @@ docs/DEFENSA.md          Justificación de decisiones, guion de demo y preguntas
 ---
 
 ## 5. Costos
-Todo es serverless y de pago por uso: con el volumen del reto, el costo es de centavos (sin cargos fijos salvo Secrets Manager, USD 0,40 al mes). Bedrock cobra por token, cerca de USD 0,01 por informe.
+Todo es serverless y de pago por uso: con el volumen del reto, el costo es de centavos (estimado USD 0,10 a 0,50 por los dos días de vida de la app; detalle en `docs/BITACORA.md`) (sin cargos fijos salvo Secrets Manager, USD 0,40 al mes). Bedrock cobra por token, cerca de USD 0,01 por informe.
 
 ## 6. Limpieza
 ```bash
