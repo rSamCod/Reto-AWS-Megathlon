@@ -46,7 +46,7 @@ El plan era correcto en lo conceptual. Se corrigieron estos fallos técnicos ant
 | Plan | **Pagado (PAID)**, activo, con **USD 142,71 en créditos** |
 | Región | `us-east-1` |
 | Restricciones | Ninguna: no es AWS Academy, así que todos los servicios están disponibles |
-| Bedrock | Modelos de Anthropic disponibles; se eligió **`us.anthropic.claude-haiku-5-5`** |
+| Bedrock | Modelos de Anthropic disponibles; se eligió **`us.anthropic.claude-haiku-4-5`** (Haiku 5.5 figura en el catálogo pero la cuenta no tiene acceso: se comprobó con `converse`) |
 | CloudShell | AWS CLI, **SAM CLI 1.171** y **Node 24** ya instalados |
 | Equipo local | Node y Git sí; AWS CLI no (no hace falta: se despliega desde CloudShell) |
 
@@ -122,24 +122,53 @@ La justificación completa de cada decisión, el guion de demo y las respuestas 
 | `eacc912` | Finales de línea LF (para que los scripts funcionen en CloudShell) |
 | `1f180a5` | `UpdateReplacePolicy` en los recursos retenidos (lint) |
 | `420582b` | Bedrock: Claude Haiku 5.5 por defecto |
-| *(este)* | Dominio propio (ACM + CloudFront + Cloudflare), bitácora, carga inicial más robusta |
+| `df0dba7` | Dominio propio (ACM + CloudFront + Cloudflare), bitácora, carga inicial más robusta |
+| `c83af6a` | `desplegar.sh`: no enviar parámetros vacíos a SAM (falló el primer intento) |
+| `8c90930` | API: responder al *preflight* CORS (OPTIONS) en la ruta proxy (detectado al probar la web) |
 
 ---
 
-## 4. Estado y pendientes
+## 4. Despliegue realizado (14/12/2026)
+
+| Elemento | Valor |
+|---|---|
+| Stack CloudFormation | `navidad-en-la-nube` (us-east-1), creado 17:28-17:32 (UTC-5) |
+| Web | **https://navidad.daynetlabs.com** · respaldo `https://d1y5c574a5iclu.cloudfront.net` |
+| API | `https://2vw6rcuqq9.execute-api.us-east-1.amazonaws.com` |
+| CloudFront | Distribución `E3UAGW9D95WJ8Y` |
+| Certificado ACM | `navidad.daynetlabs.com`, estado **ISSUED** |
+| Carga inicial | 1003 registros firmados (1000 + 3 canarios) en 2,2 s; manifiesto en S3 Object Lock |
+| Hash raíz del manifiesto | `f113940020b231c8b85836cdcad6c7de3449b4e488ed27cd893096bb924517bc` |
+| Backups | Trabajo de AWS Backup y backup nativo de DynamoDB lanzados tras la carga |
+| Alertas SNS | `samuel.rodriguez214a@gmail.com` (hay que confirmar la suscripción) |
+| Claves Elfo / Santa | En `~/.navidad-claves` de CloudShell (no se suben a git) |
+
+**Registros creados en Cloudflare (`daynetlabs.com`, ambos en DNS only):**
+| Nombre | Tipo | Destino | Para qué |
+|---|---|---|---|
+| `_3d7a8d19c35fe781aef84d19c746cd7a.navidad` | CNAME | `_32982b7f95d6909d3efc1bb087d5385c.wzccmgtwzk.acm-validations.aws` | Validar y renovar el certificado ACM |
+| `navidad` | CNAME | `d1y5c574a5iclu.cloudfront.net` | Servir la web con el dominio propio |
+
+No se modificó ningún registro existente (`api`, `app` y `mail` siguen apuntando a Azure).
+
+**Correo de alertas:** se descartó `alertas@mail.daynetlabs.com` porque `mail.daynetlabs.com` solo está configurado para **enviar** correo (Azure Communication Services: SPF y DKIM) y no tiene MX, así que no podría recibir la confirmación de SNS. Activar la recepción ahí habría añadido un segundo SPF y podía romper el envío de Azure.
+
+**Incidencias durante el despliegue:**
+1. SAM rechaza parámetros vacíos (`DominioWeb=`) → el script solo envía los del dominio cuando existen.
+2. CORS: la ruta `ANY /{proxy+}` también recibe las peticiones OPTIONS del navegador y la Lambda respondía 404 → la API responde 204 al *preflight*.
+
+## 5. Estado y pendientes
 | Pendiente | Responsable | Nota |
 |---|---|---|
-| Elegir el subdominio y crear el certificado (sección 5) | Equipo | Requiere acceso a Cloudflare |
-| Ejecutar `scripts/desplegar.sh` en CloudShell | Equipo | Unos 8 min (CloudFront) |
 | Confirmar la suscripción SNS en el correo | Equipo | Si no, no llegan las alertas |
-| Completar `<<URL>>` e `<<Integrantes>>` en el README | Equipo | Antes de las 23:30 |
+| Completar `<<Integrantes>>` en el README | Equipo | Antes de las 23:30 |
 | Ensayo completo de la demo y grabar el video plan B | Equipo | Seguir `DEFENSA.md` |
 | Grabar la evidencia de PITR (`scripts/evidencia-pitr.sh`) | Equipo | Tarda minutos; video acelerado |
 | **Último commit antes de las 23:30** y no tocar el repo después | Todos | Un commit posterior resta 5 puntos |
 
 ---
 
-## 5. Dominio propio con Cloudflare (en lugar de la URL genérica de CloudFront)
+## 6. Dominio propio con Cloudflare (en lugar de la URL genérica de CloudFront)
 
 **Sí se puede.** La URL `dxxxx.cloudfront.net` se reemplaza por un subdominio propio, por ejemplo `navidad.sudominio.com`, manteniendo HTTPS. Cómo funciona:
 

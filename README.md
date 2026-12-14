@@ -6,7 +6,7 @@ Aplicación web serverless en AWS para gestionar las solicitudes de regalos (des
 
 > **Idea central:** no restauramos "una foto vieja" del CSV, porque eso perdería las entregas legítimas posteriores. Restauramos **el último estado legítimo** de cada registro, y lo probamos con hashes SHA-256 contra un manifiesto inmutable.
 
-- **Aplicación desplegada:** `<<URL de CloudFront>>`
+- **Aplicación desplegada:** **https://navidad.daynetlabs.com** (respaldo: https://d1y5c574a5iclu.cloudfront.net)
 - **Región:** `us-east-1`
 - **Infraestructura como código:** [`template.yaml`](template.yaml) (AWS SAM, un solo comando)
 
@@ -126,7 +126,7 @@ Para usar `navidad.sudominio.com` en lugar de la URL de CloudFront:
 2. `bash scripts/desplegar.sh`: CloudFront queda con el alias y el certificado.
 3. En Cloudflare: `CNAME navidad → dxxxx.cloudfront.net`, con **DNS only (nube gris)**, para que el tráfico lo sirva AWS de extremo a extremo.
 
-Detalle y justificación en [docs/BITACORA.md](docs/BITACORA.md#5-dominio-propio-con-cloudflare-en-lugar-de-la-url-genérica-de-cloudfront).
+Detalle y justificación en [docs/BITACORA.md](docs/BITACORA.md#6-dominio-propio-con-cloudflare-en-lugar-de-la-url-genérica-de-cloudfront).
 
 Otros scripts:
 - `node scripts/probar-logica.mjs`: 19 pruebas de la lógica de detección (sin AWS).

@@ -21,7 +21,7 @@ Parameters:
     Description: Clave del rol Santa (administrador, restauracion y simulador).
   BedrockModelId:
     Type: String
-    Default: us.anthropic.claude-haiku-5-5
+    Default: us.anthropic.claude-haiku-4-5-20251001-v1:0
     Description: Modelo/perfil de inferencia de Bedrock para el informe forense.
   DominioWeb:
     Type: String
