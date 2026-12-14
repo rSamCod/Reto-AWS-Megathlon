@@ -163,6 +163,19 @@ No se modificó ningún registro existente (`api`, `app` y `mail` siguen apuntan
 4. Bedrock: `claude-haiku-5-5` aparece en el catálogo pero la cuenta no tiene acceso (`AccessDeniedException`) → se cambió a **Claude Haiku 4.5**. Además, CloudFormation reutilizaba el valor anterior del parámetro, así que `desplegar.sh` ahora pasa `BedrockModelId` siempre.
 5. Bedrock exige además el **formulario de caso de uso de Anthropic** a nivel de cuenta (`ResourceNotFoundException: Model use case details have not been submitted`). Mientras no se envíe, el informe se genera con la **plantilla local** y la pantalla lo indica ("Plantilla local (Bedrock no disponible…)"). Es el comportamiento diseñado: la IA es un complemento y nunca bloquea la recuperación.
 
+6. **Bedrock activado (14/12, ~17:55):** se envió el formulario de caso de uso de Anthropic con los datos aprobados por el equipo (empresa: AWS Student Builder Group UCSG, equipo MEGATHLON 2026; industria: Education; usuarios internos; proyecto académico con datos sintéticos). Unos 10 minutos después, Claude Haiku 4.5 respondió y el informe del incidente `INC-20261214-223929` se generó con **Amazon Bedrock**.
+
+### Rediseño del frontend (14/12, noche)
+| Decisión | Por qué |
+|---|---|
+| **Árbol de integridad**: 1000 luces, una por solicitud (NAV-0001 en la punta, NAV-1000 en la base); la estrella son los 3 canarios | Convierte la integridad en algo que se ve de un vistazo en la demo: luz roja = firma inválida, luz apagada = borrada. No es decoración: se pinta con los datos reales de `/solicitudes` y `/verificar` |
+| Al recuperar, las luces se reencienden en una ola de abajo hacia arriba y el cielo destella | Es el momento "wow" y, a la vez, la prueba visual de que la restauración funcionó |
+| Aurora boreal que pasa a lima y rojo y cinta de alerta mientras haya un ataque | El estado de seguridad se percibe aunque nadie lea los números |
+| Lima "Grinch" (`#B7D433`) solo para lo que hace el atacante (botones de ataque, terminal) | El color dice quién actúa: dorado = acciones de Santa, aurora = íntegro, arándano = comprometido |
+| *IM Fell English* para títulos (libro de registro de Santa) y *Atkinson Hyperlegible* para datos | Personalidad navideña sin sacrificar legibilidad en un proyector |
+| Canvas con *sprites* pre-renderizados y `prefers-reduced-motion` | 1000 luces a 60 fps sin librerías; quien desactiva animaciones ve el árbol estático |
+| Informe de Bedrock renderizado como Markdown seguro (se escapa el HTML antes de dar formato) | El texto generado por IA nunca puede inyectar HTML en la página |
+
 ### Prueba de punta a punta en producción (14/12/2026, ~17:36-17:40 UTC-5)
 | Paso | Resultado |
 |---|---|
@@ -178,7 +191,6 @@ No se modificó ningún registro existente (`api`, `app` y `mail` siguen apuntan
 | Pendiente | Responsable | Nota |
 |---|---|---|
 | Confirmar la suscripción SNS en el correo | Equipo | Si no, no llegan las alertas |
-| (Opcional) Enviar el formulario de caso de uso de Anthropic en la consola de Bedrock | Titular de la cuenta | Activa el informe con IA real (~15 min después); sin él funciona la plantilla |
 | Completar `<<Integrantes>>` en el README | Equipo | Antes de las 23:30 |
 | Ensayo completo de la demo y grabar el video plan B | Equipo | Seguir `DEFENSA.md` |
 | Grabar la evidencia de PITR (`scripts/evidencia-pitr.sh`) | Equipo | Tarda minutos; video acelerado |

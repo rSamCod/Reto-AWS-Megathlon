@@ -275,7 +275,7 @@ async function verIncidente(id) {
   const i = await api('GET', `/incidentes/${id}`);
   $('#detalleInc').innerHTML = `<h4>Eventos de ${esc(id)}</h4><div class="tabla-cont" style="max-height:340px"><table><thead><tr><th>Hora</th><th>ID</th><th>Evento</th><th>Reglas violadas</th><th>Cambio</th></tr></thead><tbody>
     ${i.eventos.map((e) => `<tr><td>${hora(e.ts)}</td><td>${esc(e.id_solicitud)}</td><td>${esc(e.tipo)}</td><td>${esc((e.reglas || []).join(', '))}</td><td class="diff">${diffTxt(e.old_image, e.new_image)}</td></tr>`).join('')}
-    </tbody></table></div>${i.informe ? `<h4>Informe (${esc(i.informe_fuente)})</h4><div class="informe">${esc(i.informe)}</div>` : ''}`;
+    </tbody></table></div>${i.informe ? `<h4>Informe (${esc(i.informe_fuente)})</h4><div class="informe">${md(i.informe)}</div>` : ''}`;
 }
 async function rebobinar(id) {
   if (estado.rol !== 'santa') throw new Error('Requiere la clave de Santa');
@@ -290,11 +290,36 @@ async function rebobinar(id) {
   aviso(`Incidente ${id} rebobinado: ${r.restaurados} registros`, 'exito');
   cargarIncidentes(); cargarDatos();
 }
+// Markdown mínimo y seguro para el informe: se escapa todo primero y luego se da formato
+function md(txt) {
+  const linea = (l) => esc(l).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/`(.+?)`/g, '<code>$1</code>');
+  const out = []; let lista = false, tabla = [];
+  const cerrar = () => {
+    if (lista) { out.push('</ul>'); lista = false; }
+    if (tabla.length) {
+      const filas = tabla.filter((f) => !/^\|?\s*:?-{2,}/.test(f)).map((f) => f.replace(/^\||\|$/g, '').split('|').map((c) => c.trim()));
+      out.push(`<table class="md"><thead><tr>${filas[0].map((c) => `<th>${linea(c)}</th>`).join('')}</tr></thead><tbody>${filas.slice(1).map((f) => `<tr>${f.map((c) => `<td>${linea(c)}</td>`).join('')}</tr>`).join('')}</tbody></table>`);
+      tabla = [];
+    }
+  };
+  for (const l of String(txt).split('\n')) {
+    if (/^\s*\|/.test(l)) { if (lista) { out.push('</ul>'); lista = false; } tabla.push(l.trim()); continue; }
+    if (tabla.length) cerrar();
+    const h = l.match(/^(#{1,4})\s+(.*)/);
+    if (h) { cerrar(); out.push(`<h${h[1].length === 1 ? 3 : 4}>${linea(h[2])}</h${h[1].length === 1 ? 3 : 4}>`); continue; }
+    const li = l.match(/^\s*(?:[-*]|\d+[.)])\s+(.*)/);
+    if (li) { if (!lista) { out.push('<ul>'); lista = true; } out.push(`<li>${linea(li[1])}</li>`); continue; }
+    cerrar();
+    if (l.trim()) out.push(`<p>${linea(l)}</p>`);
+  }
+  cerrar();
+  return out.join('');
+}
 async function informe(id) {
   if (estado.rol !== 'santa') throw new Error('Requiere la clave de Santa');
   aviso('El elfo forense está redactando el informe con Amazon Bedrock…');
   const r = await api('POST', `/incidentes/${id}/informe`);
-  $('#detalleInc').innerHTML = `<h4>Informe forense de ${esc(id)}, redactado por ${esc(r.fuente)}</h4><div class="informe">${esc(r.informe)}</div>`;
+  $('#detalleInc').innerHTML = `<h4>Informe forense de ${esc(id)}, redactado por ${esc(r.fuente)}</h4><div class="informe">${md(r.informe)}</div>`;
 }
 
 // ------------------------------------------------------------------ Integridad

@@ -99,7 +99,7 @@ Responde a la pregunta del reto: *¿qué pasa cuando el Grinch vuelva a intentar
 3. **Registros canario:** alerta temprana de reconocimiento.
 4. **Rebobinar incidente:** revierte un ataque completo con un clic y muestra el antes/después.
 5. **Simulador del Grinch:** *chaos engineering* controlado. Permite practicar la respuesta y muestra el comando de AWS CLI equivalente a cada acción.
-6. **Elfo forense con Amazon Bedrock:** informe del incidente para Santa (impacto por país, detección, acciones, recomendaciones). Si Bedrock no responde (sin acceso al modelo o límite de cuota), la API genera el mismo informe con una plantilla local y lo indica en pantalla: la IA nunca bloquea la recuperación.
+6. **Elfo forense con Amazon Bedrock:** informe del incidente para Santa (impacto por país, detección, acciones, recomendaciones). Usa Claude Haiku 4.5. Si Bedrock no responde (sin acceso al modelo o límite de cuota), la API genera el mismo informe con una plantilla local y lo indica en pantalla: la IA nunca bloquea la recuperación.
 7. **Panel de salud y métricas:** MTTD y MTTR por incidente, integridad %, dashboard de CloudWatch.
 
 ---
