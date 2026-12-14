@@ -125,6 +125,9 @@ La justificación completa de cada decisión, el guion de demo y las respuestas 
 | `df0dba7` | Dominio propio (ACM + CloudFront + Cloudflare), bitácora, carga inicial más robusta |
 | `c83af6a` | `desplegar.sh`: no enviar parámetros vacíos a SAM (falló el primer intento) |
 | `8c90930` | API: responder al *preflight* CORS (OPTIONS) en la ruta proxy (detectado al probar la web) |
+| `a6ed8a0` | Bedrock con Claude Haiku 4.5; URL pública en el README; bitácora del despliegue |
+| `ed7eec6` | Permiso `s3:GetObjectRetention` para mostrar el bloqueo de Object Lock |
+| `fa0ba97` | `desplegar.sh` pasa siempre `BedrockModelId` |
 
 ---
 
@@ -156,11 +159,26 @@ No se modificó ningún registro existente (`api`, `app` y `mail` siguen apuntan
 **Incidencias durante el despliegue:**
 1. SAM rechaza parámetros vacíos (`DominioWeb=`) → el script solo envía los del dominio cuando existen.
 2. CORS: la ruta `ANY /{proxy+}` también recibe las peticiones OPTIONS del navegador y la Lambda respondía 404 → la API responde 204 al *preflight*.
+3. La pestaña de evidencias mostraba "Bloqueo: —": `HeadObject` solo devuelve el modo y la fecha de Object Lock si el rol tiene `s3:GetObjectRetention` → permiso añadido. Ahora se ve **GOVERNANCE hasta el 15/12/2026 17:32**.
+4. Bedrock: `claude-haiku-5-5` aparece en el catálogo pero la cuenta no tiene acceso (`AccessDeniedException`) → se cambió a **Claude Haiku 4.5**. Además, CloudFormation reutilizaba el valor anterior del parámetro, así que `desplegar.sh` ahora pasa `BedrockModelId` siempre.
+5. Bedrock exige además el **formulario de caso de uso de Anthropic** a nivel de cuenta (`ResourceNotFoundException: Model use case details have not been submitted`). Mientras no se envíe, el informe se genera con la **plantilla local** y la pantalla lo indica ("Plantilla local (Bedrock no disponible…)"). Es el comportamiento diseñado: la IA es un complemento y nunca bloquea la recuperación.
+
+### Prueba de punta a punta en producción (14/12/2026, ~17:36-17:40 UTC-5)
+| Paso | Resultado |
+|---|---|
+| Verificación inicial | 1000/1000 íntegros, 3/3 canarios intactos, hash raíz = manifiesto, **INTEGRO 100 %** |
+| Ataque "modificar 8" con auto-reparación | Incidente `INC-20261214-223651`: 8 eventos, 8 reparados, **MTTD 1,6 s · MTTR 1,0 s**; verificación posterior INTEGRO 100 % |
+| Modo forense (auto-reparación apagada) + eliminar 30 + inyectar 1 + tocar canario | `INC-20261214-223929` severidad **crítica**: 30 eliminados, 1 inyectado, canario NAV-9001 comprometido; integridad **97 %**, hash raíz **no coincide** |
+| "Rebobinar incidente" | 32 registros restaurados en **1,2 s** |
+| Verificación final | **INTEGRO 100 %**, 3/3 canarios, hash raíz vuelve a coincidir con el manifiesto |
+| Informe forense | Generado (plantilla local; Bedrock pendiente del formulario de Anthropic) |
+| Web en `https://navidad.daynetlabs.com` | Carga por HTTPS con el certificado ACM; panel, incidentes y evidencias muestran los datos reales |
 
 ## 5. Estado y pendientes
 | Pendiente | Responsable | Nota |
 |---|---|---|
 | Confirmar la suscripción SNS en el correo | Equipo | Si no, no llegan las alertas |
+| (Opcional) Enviar el formulario de caso de uso de Anthropic en la consola de Bedrock | Titular de la cuenta | Activa el informe con IA real (~15 min después); sin él funciona la plantilla |
 | Completar `<<Integrantes>>` en el README | Equipo | Antes de las 23:30 |
 | Ensayo completo de la demo y grabar el video plan B | Equipo | Seguir `DEFENSA.md` |
 | Grabar la evidencia de PITR (`scripts/evidencia-pitr.sh`) | Equipo | Tarda minutos; video acelerado |
