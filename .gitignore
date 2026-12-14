@@ -6,3 +6,4 @@ samconfig.toml
 .env
 web/config.js
 Guia_competidores_MEGATHLON_2026.pdf
+.claude/

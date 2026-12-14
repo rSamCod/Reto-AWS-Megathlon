@@ -4,13 +4,24 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Navidad en la Nube · Taller del Polo Norte</title>
+  <meta name="theme-color" content="#0E1B2C">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M16 3l9 13h-5l7 10H5l7-10H7z' fill='%235FE3B3'/%3E%3Ccircle cx='16' cy='4' r='3' fill='%23F4C35A'/%3E%3C/svg%3E">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:ital,wght@0,400;0,700;1,400&family=IM+Fell+English:ital@0;1&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="estilos.css">
   <script src="config.js"></script>
 </head>
 <body>
+<canvas id="nieve" aria-hidden="true"></canvas>
+<div class="aurora" aria-hidden="true"><i></i><i></i><i></i></div>
+
 <header class="barra">
-  <div class="marca">🎄 <strong>Navidad en la Nube</strong> <span class="sub">Taller del Polo Norte · AWS</span></div>
-  <nav id="pestanas">
+  <a class="marca" href="#" aria-label="Navidad en la Nube, inicio">
+    <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M16 5l8 11h-4.5l6.5 10H6l6.5-10H8z"/><circle cx="16" cy="4.5" r="2.6"/></svg>
+    <span>Navidad en la Nube</span>
+  </a>
+  <nav id="pestanas" aria-label="Secciones">
     <button data-vista="panel" class="activa">Panel</button>
     <button data-vista="solicitudes">Solicitudes</button>
     <button data-vista="seguridad">Centro anti-Grinch</button>
@@ -19,81 +30,100 @@
   <div class="sesion"><span id="rol" class="insignia">Público</span><button id="btnClave" class="sec">Ingresar clave</button></div>
 </header>
 
+<div class="cinta" id="cinta" role="status" aria-live="polite"></div>
+
 <main>
   <!-- PANEL -->
   <section id="v-panel" class="vista activa">
-    <div class="kpis" id="kpis"></div>
+    <div class="heroe">
+      <div class="heroe-texto">
+        <h1>Taller del Polo Norte</h1>
+        <p class="lede">Cada luz del árbol es una solicitud firmada por los elfos. Si el Grinch la altera, se pone roja; si la borra, se apaga. El Guardián las vuelve a encender.</p>
+        <p class="salud" id="salud">Contando luces…</p>
+        <dl class="libro" id="kpis"></dl>
+      </div>
+      <div class="slot-arbol"></div>
+    </div>
     <div class="dos">
-      <div class="tarjeta"><h3>Entregas por estado</h3><div id="graf-estado" class="barras"></div></div>
-      <div class="tarjeta"><h3>Solicitudes por país</h3><div id="graf-pais" class="barras"></div></div>
+      <section class="hoja"><h2>Entregas por estado</h2><div id="graf-estado" class="barras"></div></section>
+      <section class="hoja"><h2>Solicitudes por país</h2><div id="graf-pais" class="barras"></div></section>
     </div>
   </section>
 
   <!-- SOLICITUDES -->
   <section id="v-solicitudes" class="vista">
+    <h1 class="titulo-vista">Solicitudes de regalos</h1>
     <div class="filtros">
-      <input id="f-texto" placeholder="Buscar por ID, nombre, ciudad o regalo">
-      <select id="f-pais"><option value="">Todos los países</option></select>
-      <select id="f-estado"><option value="">Todos los estados</option></select>
-      <label class="chk"><input type="checkbox" id="f-compro"> Solo comprometidos</label>
-      <button id="btnNueva">+ Nueva solicitud</button>
+      <label class="buscar"><span class="sr">Buscar</span><input id="f-texto" type="search" placeholder="Buscar por ID, nombre, ciudad o regalo"></label>
+      <label><span class="sr">País</span><select id="f-pais"><option value="">Todos los países</option></select></label>
+      <label><span class="sr">Estado</span><select id="f-estado"><option value="">Todos los estados</option></select></label>
+      <label class="chk"><input type="checkbox" id="f-compro"> Solo alteradas</label>
+      <button id="btnNueva">Nueva solicitud</button>
     </div>
     <div class="tabla-cont"><table id="tabla"><thead><tr>
-      <th>ID</th><th>Destinatario</th><th>Edad</th><th>País / Ciudad</th><th>Regalo</th><th>Cant.</th><th>Fecha</th><th>Estado</th><th>Firma</th><th></th>
+      <th>ID</th><th>Destinatario</th><th>Edad</th><th>País / Ciudad</th><th>Regalo</th><th>Cant.</th><th>Fecha</th><th>Estado</th><th>Firma</th><th><span class="sr">Acciones</span></th>
     </tr></thead><tbody></tbody></table></div>
-    <div class="paginacion"><button id="pAnt" class="sec">◀</button><span id="pInfo"></span><button id="pSig" class="sec">▶</button></div>
+    <div class="paginacion"><button id="pAnt" class="sec" aria-label="Página anterior">◀</button><span id="pInfo"></span><button id="pSig" class="sec" aria-label="Página siguiente">▶</button></div>
   </section>
 
   <!-- SEGURIDAD -->
   <section id="v-seguridad" class="vista">
-    <div class="flujo" id="flujo">
-      <div data-paso="ataque">😈<b>1. Ataque</b><small>Escritura directa en DynamoDB</small></div>
-      <div data-paso="stream">📡<b>2. DynamoDB Streams</b><small>Captura TODO cambio</small></div>
-      <div data-paso="guardian">🛡️<b>3. Lambda Guardián</b><small>Firma HMAC + reglas</small></div>
-      <div data-paso="alerta">🔔<b>4. Auditoría + SNS</b><small>Registro encadenado y alerta</small></div>
-      <div data-paso="repara">🔁<b>5. Recuperación</b><small>Último estado legítimo</small></div>
-      <div data-paso="verifica">✅<b>6. Verificación</b><small>SHA-256 vs manifiesto</small></div>
-    </div>
-    <div class="dos">
-      <div class="tarjeta">
-        <h3>Simulador del Grinch <span class="nota">(solo Santa)</span></h3>
-        <p class="ayuda">Cada botón invoca la Lambda <code>GrinchFunction</code>, que escribe <b>directamente en DynamoDB</b> con un rol IAM sin acceso a la clave de firma, igual que alguien con credenciales robadas usando la consola o la AWS CLI. Abajo se muestra el comando equivalente de cada acción.</p>
+    <ol class="flujo" id="flujo" aria-label="Qué pasa cuando el Grinch ataca">
+      <li data-paso="ataque"><b>Ataque</b><small>Escritura directa en DynamoDB</small></li>
+      <li data-paso="stream"><b>DynamoDB Streams</b><small>Captura cada cambio</small></li>
+      <li data-paso="guardian"><b>Lambda Guardián</b><small>Firma HMAC y reglas</small></li>
+      <li data-paso="alerta"><b>Auditoría y SNS</b><small>Registro encadenado y alerta</small></li>
+      <li data-paso="repara"><b>Recuperación</b><small>Último estado legítimo</small></li>
+      <li data-paso="verifica"><b>Verificación</b><small>SHA-256 contra el manifiesto</small></li>
+    </ol>
+    <div class="escena">
+      <div class="escena-arbol">
+        <div class="slot-arbol"></div>
+        <p class="salud" id="salud2"></p>
+      </div>
+      <section class="hoja grinch">
+        <h2>Simulador del Grinch <span class="nota">solo Santa</span></h2>
+        <p class="ayuda">Cada botón invoca la Lambda <code>GrinchFunction</code>, que escribe <b>directamente en DynamoDB</b> con un rol IAM sin acceso a la clave de firma, como alguien con credenciales robadas usando la consola o la AWS CLI. La terminal muestra el comando equivalente.</p>
         <div class="ataques">
-          <button class="peligro" data-ataque="modificar">✏️ Modificar 8 registros</button>
-          <button class="peligro" data-ataque="eliminar">🗑️ Eliminar 30 registros</button>
-          <button class="peligro" data-ataque="inyectar">💉 Inyectar solicitud falsa</button>
-          <button class="peligro" data-ataque="canario">🐤 Tocar un canario</button>
+          <button class="peligro" data-ataque="modificar">Modificar 8 registros</button>
+          <button class="peligro" data-ataque="eliminar">Eliminar 30 registros</button>
+          <button class="peligro" data-ataque="inyectar">Inyectar solicitud falsa</button>
+          <button class="peligro" data-ataque="canario">Tocar un canario</button>
         </div>
-        <div class="interruptor">
-          <label><input type="checkbox" id="autorep"> <b>Auto-reparación</b> del Guardián</label>
-          <span class="ayuda" id="autorep-txt"></span>
-        </div>
-        <h4>Terminal del Grinch</h4>
-        <pre id="terminal" class="terminal">Esperando ataque…</pre>
-      </div>
-      <div class="tarjeta">
-        <h3>Incidentes detectados <button id="btnRefInc" class="sec mini">↻</button></h3>
-        <div id="incidentes"></div>
-        <div id="detalleInc"></div>
-      </div>
+        <label class="interruptor">
+          <input type="checkbox" id="autorep" role="switch">
+          <span class="riel" aria-hidden="true"></span>
+          <span><b>Auto-reparación del Guardián</b><span class="ayuda" id="autorep-txt"></span></span>
+        </label>
+        <pre id="terminal" class="terminal" aria-label="Terminal del Grinch">Esperando ataque…</pre>
+      </section>
     </div>
+    <section class="hoja">
+      <h2>Incidentes detectados <button id="btnRefInc" class="sec mini" aria-label="Actualizar incidentes">↻</button></h2>
+      <div id="incidentes"></div>
+      <div id="detalleInc"></div>
+    </section>
   </section>
 
   <!-- INTEGRIDAD -->
   <section id="v-integridad" class="vista">
+    <h1 class="titulo-vista">Integridad y evidencias</h1>
     <div class="acciones">
-      <button id="btnVerificar">🔍 Verificar integridad ahora</button>
-      <button id="btnRestTodo" class="ok">🔁 Restaurar todo lo comprometido</button>
-      <button id="btnReiniciar" class="sec">♻️ Reiniciar datos de la demo</button>
-      <button id="btnAlerta" class="sec">🔔 Probar alerta SNS</button>
+      <button id="btnVerificar">Verificar integridad ahora</button>
+      <button id="btnRestTodo" class="ok">Restaurar todo lo alterado</button>
+      <button id="btnReiniciar" class="sec">Reiniciar datos de la demo</button>
+      <button id="btnAlerta" class="sec">Probar alerta SNS</button>
     </div>
     <div id="resVerif"></div>
-    <div class="tarjeta"><h3>Línea base inmutable (S3 Object Lock)</h3><div id="evidencia"></div></div>
+    <section class="hoja"><h2>Línea base inmutable (S3 Object Lock)</h2><div id="evidencia"></div></section>
   </section>
 </main>
 
+<footer class="pie-pagina">Serverless en AWS: DynamoDB, Lambda, API Gateway, S3 Object Lock, CloudFront, SNS, EventBridge, AWS Backup y Bedrock.</footer>
+
 <dialog id="dlg"><form method="dialog" id="dlgForm"></form></dialog>
-<div id="toast"></div>
+<div id="toast" role="status" aria-live="polite"></div>
+<script src="fx.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

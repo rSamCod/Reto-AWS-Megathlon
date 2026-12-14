@@ -48,7 +48,8 @@ $$('#pestanas button').forEach((b) => b.onclick = () => irA(b.dataset.vista));
 function irA(v) {
   $$('#pestanas button').forEach((x) => x.classList.toggle('activa', x.dataset.vista === v));
   $$('.vista').forEach((x) => x.classList.toggle('activa', x.id === `v-${v}`));
-  if (v === 'seguridad') { cargarIncidentes(); cargarConfig(); }
+  const slot = $(`#v-${v} .slot-arbol`); if (slot) FX.montar(slot);
+  if (v === 'seguridad') { cargarIncidentes(); cargarConfig(); cargarDatos(); }
   if (v === 'integridad') cargarEvidencia();
   if (v === 'panel' || v === 'solicitudes') cargarDatos();
 }
@@ -56,30 +57,48 @@ function irA(v) {
 // ------------------------------------------------------------------ Datos y panel
 async function cargarDatos() {
   try {
-    estado.datos = await api('GET', '/solicitudes');
-    pintarPanel(); filtrar();
+    const [datos, v] = await Promise.all([api('GET', '/solicitudes'), api('GET', '/verificar').catch(() => null)]);
+    estado.datos = datos; estado.verif = v;
+    pintarPanel(); filtrar(); pintarCielo();
   } catch (e) { aviso(`No se pudo cargar: ${e.message}`, 'error'); }
 }
-function barras(el, conteo, total) {
+function barras(el, conteo, orden) {
   const max = Math.max(...Object.values(conteo), 1);
-  el.innerHTML = Object.entries(conteo).sort((a, b) => b[1] - a[1]).map(([k, n]) =>
-    `<div class="fila"><span>${esc(k)}</span><div class="b" style="width:${(n / max) * 100}%"></div><span>${n}</span></div>`).join('');
+  const filas = orden ? orden.filter((k) => conteo[k]).map((k) => [k, conteo[k]]) : Object.entries(conteo).sort((a, b) => b[1] - a[1]);
+  el.innerHTML = filas.map(([k, n], i) =>
+    `<div class="fila"><span>${esc(k)}</span><div class="riel"><div class="b" style="width:${(n / max) * 100}%;animation-delay:${i * 40}ms"></div></div><span>${n}</span></div>`).join('');
+}
+// El cielo y el árbol reflejan el estado real de los datos
+let enAlerta = false;
+function pintarCielo() {
+  const v = estado.verif;
+  const r = FX.datos(estado.datos, v && v.canarios);
+  const problema = r.rojas || r.apagadas || r.estrella !== 'ok' || (v && v.estado !== 'INTEGRO');
+  const txt = problema
+    ? `${r.encendidas} de ${r.total} luces encendidas: ${r.rojas} alteradas, ${r.apagadas} apagadas${r.estrella !== 'ok' ? ', estrella de canarios tocada' : ''}${v && v.inyectados && v.inyectados.length ? `, ${v.inyectados.length} solicitud intrusa` : ''}.`
+    : `${r.encendidas} de ${r.total} luces encendidas. Integridad ${v ? v.integridad_pct : 100} % y hash raíz igual al manifiesto.`;
+  ['#salud', '#salud2'].forEach((s) => { $(s).textContent = txt; });
+  $('#cinta').textContent = problema ? 'El Grinch anda suelto: hay solicitudes alteradas o borradas. El Guardián ya registró el incidente.' : '';
+  FX.alerta(problema);
+  if (enAlerta && !problema) { FX.celebrar(); aviso('Todas las luces encendidas otra vez: integridad restablecida', 'exito'); }
+  enAlerta = !!problema;
 }
 function pintarPanel() {
   const d = estado.datos;
   const malos = d.filter((x) => !x.firma_valida).length;
   const porEstado = {}; const porPais = {};
   d.forEach((x) => { porEstado[x.estado_entrega] = (porEstado[x.estado_entrega] || 0) + 1; porPais[x.pais] = (porPais[x.pais] || 0) + 1; });
-  const ninos = d.reduce((a, x) => a + 1, 0);
+  const ninos = d.length;
   const regalos = d.reduce((a, x) => a + Number(x.cantidad || 0), 0);
   $('#kpis').innerHTML = [
     ['Solicitudes activas', ninos, ''],
     ['Regalos a entregar', regalos, ''],
     ['Entregados', porEstado['Entregado'] || 0, ''],
-    ['Registros con firma inválida', malos, malos ? 'mal' : 'bien'],
+    ['Con firma inválida', malos, malos ? 'mal' : 'bien'],
     ['Integridad (firmas)', `${d.length ? (((d.length - malos) / d.length) * 100).toFixed(1) : 0}%`, malos ? 'mal' : 'bien'],
-  ].map(([t, v, c]) => `<div class="kpi ${c}"><b>${v}</b><span>${t}</span></div>`).join('');
-  barras($('#graf-estado'), porEstado); barras($('#graf-pais'), porPais);
+  ].map(([t, v, c]) => `<div class="${c}"><dt>${t}</dt><dd>${v}</dd></div>`).join('');
+  $('#graf-estado').classList.add('pasos');
+  barras($('#graf-estado'), porEstado, estado.catalogo && estado.catalogo.estados); barras($('#graf-pais'), porPais);
 }
 
 // ------------------------------------------------------------------ Tabla
@@ -103,10 +122,10 @@ function pintarTabla() {
     <td>${esc(x.id_solicitud)}</td><td>${esc(x.nombre)} ${esc(x.apellido)}</td><td>${esc(x.edad)}</td>
     <td>${esc(x.pais)} / ${esc(x.ciudad)}</td><td>${esc(x.regalo)}</td><td>${esc(x.cantidad)}</td><td>${esc(x.fecha_solicitud)}</td>
     <td><span class="est ${esc(String(x.estado_entrega).split(' ')[0])}">${esc(x.estado_entrega)}</span></td>
-    <td>${x.firma_valida ? '✅' : '❌ alterado'}</td>
+    <td class="${x.firma_valida ? 'firma-ok' : 'firma-mal'}">${x.firma_valida ? 'Válida' : 'Alterada'}</td>
     <td><button class="mini sec" data-ed="${esc(x.id_solicitud)}">Editar</button> <button class="mini sec" data-hi="${esc(x.id_solicitud)}">Historial</button> <button class="mini peligro" data-bo="${esc(x.id_solicitud)}">Eliminar</button></td></tr>`).join('')
     || '<tr><td colspan="10" class="ayuda">Sin resultados para estos filtros.</td></tr>';
-  $('#pInfo').textContent = `Página ${estado.pagina + 1} de ${pags} · ${total} solicitudes`;
+  $('#pInfo').textContent = `Página ${estado.pagina + 1} de ${pags}, ${total} solicitudes`;
 }
 $('#pAnt').onclick = () => { estado.pagina = Math.max(0, estado.pagina - 1); pintarTabla(); };
 $('#pSig').onclick = () => { estado.pagina++; pintarTabla(); };
@@ -176,7 +195,7 @@ function diffTxt(a, b) {
 // ------------------------------------------------------------------ Centro anti-Grinch
 const PASOS = ['ataque', 'stream', 'guardian', 'alerta', 'repara', 'verifica'];
 function flujo(hasta, activo) {
-  $$('#flujo div').forEach((d) => {
+  $('#flujo li').forEach((d) => {
     const i = PASOS.indexOf(d.dataset.paso);
     d.classList.toggle('hecho', i < hasta); d.classList.toggle('on', i === activo);
   });
@@ -195,6 +214,8 @@ async function atacar(tipo) {
   flujo(0, 0);
   term(`$ # Simulador del Grinch: "${tipo}" → Lambda GrinchFunction (rol IAM sin acceso a la clave de firma)`, 'c');
   const r = await api('POST', `/grinch/${tipo}`);
+  FX.golpear(r.acciones.map((a) => a.id)); FX.alerta(true); enAlerta = true;
+  $('#cinta').textContent = 'El Grinch anda suelto: hay solicitudes alteradas o borradas. El Guardián ya registró el incidente.';
   r.acciones.forEach((a) => { term(`# ${a.id}: ${a.descripcion}${a.antes !== undefined ? ` (${a.antes} → ${a.despues})` : ''}`, 'c'); term(a.comando); });
   term(`# ${r.total} escrituras en ${ms(r.duracion_ms)}. ${r.como}`, 'c');
   flujo(1, 1); await espera(700);
@@ -212,14 +233,14 @@ async function atacar(tipo) {
   await espera(800);
   if (inc && inc.estado === 'autorreparado') {
     flujo(4, 4); term(`# 🔁 Auto-reparación: ${inc.reparados} registros restaurados desde la auditoría (MTTR ${ms(inc.mttr_ms)})`, 'c');
-    await espera(800); flujo(5, 5);
+    await cargarDatos(); await espera(800); flujo(5, 5);
     const v = await api('GET', '/verificar');
     term(`# ✅ Verificación: ${v.estado} · integridad ${v.integridad_pct}% · raíz SHA-256 ${v.raiz_coincide ? 'COINCIDE' : 'difiere'} con el manifiesto`, 'c');
     flujo(6, -1);
   } else {
     flujo(4, 4); term('# Auto-reparación desactivada: revise el incidente y pulse "Rebobinar incidente".', 'c');
+    cargarDatos();
   }
-  cargarDatos();
 }
 async function cargarConfig() {
   try {
@@ -235,13 +256,13 @@ $('#autorep').onchange = async (e) => {
 $('#btnRefInc').onclick = () => cargarIncidentes();
 async function cargarIncidentes() {
   const l = await api('GET', '/incidentes').catch(() => []);
-  $('#incidentes').innerHTML = l.length ? l.slice(0, 8).map((i) => `<div class="inc">
+  $('#incidentes').innerHTML = l.length ? l.slice(0, 8).map((i) => `<div class="inc ${esc(i.severidad)}">
     <div class="cab"><b>${esc(i.incidente_id)}</b><span><span class="sev ${esc(i.severidad)}">${esc(i.severidad)}</span> <span class="estinc ${esc(i.estado)}">${esc(i.estado)}</span></span></div>
-    <div class="meta">${i.eventos} eventos · ${i.modificados || 0} modificados · ${i.eliminados || 0} eliminados · ${i.inyectados || 0} inyectados · ${i.canarios || 0} canarios · ${i.afectados} registros</div>
-    <div class="meta">Inicio ${hora(i.inicio)} · Detección (MTTD) ${ms(i.mttd_ms)} · Recuperación (MTTR) ${ms(i.mttr_ms)} · reparados ${i.reparados || 0}</div>
+    <div class="cifras"><span><b>${i.eventos}</b> eventos</span><span><b>${i.modificados || 0}</b> modificados</span><span><b>${i.eliminados || 0}</b> eliminados</span><span><b>${i.inyectados || 0}</b> inyectados</span><span><b>${i.canarios || 0}</b> canarios</span><span><b>${i.afectados}</b> registros</span></div>
+    <div class="cifras"><span>Inicio <b>${hora(i.inicio)}</b></span><span>Detección (MTTD) <b>${ms(i.mttd_ms)}</b></span><span>Recuperación (MTTR) <b>${ms(i.mttr_ms)}</b></span><span>Reparados <b>${i.reparados || 0}</b></span></div>
     <div class="acciones" style="margin:6px 0 0"><button class="mini sec" data-ver="${esc(i.incidente_id)}">Ver eventos</button>
-    <button class="mini ok" data-reb="${esc(i.incidente_id)}">⏪ Rebobinar incidente</button>
-    <button class="mini" data-inf="${esc(i.incidente_id)}">🤖 Informe forense (Bedrock)</button></div></div>`).join('')
+    <button class="mini ok" data-reb="${esc(i.incidente_id)}">Rebobinar incidente</button>
+    <button class="mini" data-inf="${esc(i.incidente_id)}">Redactar informe con Bedrock</button></div></div>`).join('')
     : '<p class="ayuda">Sin incidentes. El Guardián está vigilando cada cambio de DynamoDB.</p>';
 }
 $('#incidentes').onclick = (ev) => {
@@ -271,9 +292,9 @@ async function rebobinar(id) {
 }
 async function informe(id) {
   if (estado.rol !== 'santa') throw new Error('Requiere la clave de Santa');
-  aviso('Generando informe con Amazon Bedrock…');
+  aviso('El elfo forense está redactando el informe con Amazon Bedrock…');
   const r = await api('POST', `/incidentes/${id}/informe`);
-  $('#detalleInc').innerHTML = `<h4>Informe forense de ${esc(id)} · ${esc(r.fuente)}</h4><div class="informe">${esc(r.informe)}</div>`;
+  $('#detalleInc').innerHTML = `<h4>Informe forense de ${esc(id)}, redactado por ${esc(r.fuente)}</h4><div class="informe">${esc(r.informe)}</div>`;
 }
 
 // ------------------------------------------------------------------ Integridad
@@ -281,28 +302,29 @@ $('#btnVerificar').onclick = (e) => conBoton(e.target, verificar);
 async function verificar() {
   const v = await api('GET', '/verificar');
   const ok = v.estado === 'INTEGRO';
-  $('#resVerif').innerHTML = `<div class="tarjeta">
-    <h3>${ok ? '✅' : '🚨'} Estado: <span class="${ok ? 'okc' : 'malc'}">${esc(v.estado)}</span> · Integridad ${v.integridad_pct}%</h3>
-    <div class="kpis">
-      <div class="kpi bien"><b>${v.integros_original}</b><span>Idénticos al original (hash = manifiesto)</span></div>
-      <div class="kpi"><b>${v.modificados_legitimos}</b><span>Cambios legítimos firmados</span></div>
-      <div class="kpi"><b>${v.creados_legitimos}</b><span>Creados por la app</span></div>
-      <div class="kpi ${v.comprometidos.length ? 'mal' : 'bien'}"><b>${v.comprometidos.length}</b><span>Alterados (firma inválida)</span></div>
-      <div class="kpi ${v.eliminados.length ? 'mal' : 'bien'}"><b>${v.eliminados.length}</b><span>Eliminados</span></div>
-      <div class="kpi ${v.inyectados.length ? 'mal' : 'bien'}"><b>${v.inyectados.length}</b><span>Inyectados</span></div>
-      <div class="kpi ${v.canarios.comprometidos.length ? 'mal' : 'bien'}"><b>${v.canarios.intactos}/${v.canarios.total}</b><span>Canarios intactos</span></div>
-    </div>
+  $('#resVerif').innerHTML = `<section class="hoja">
+    <div class="estado-v"><span class="grande ${ok ? 'okc' : 'malc'}">${ok ? 'Íntegro' : 'Comprometido'}</span><span class="ayuda">Integridad ${v.integridad_pct} %</span></div>
+    <dl class="libro">
+      <div class="bien"><dt>Idénticos al original</dt><dd>${v.integros_original}</dd></div>
+      <div><dt>Cambios legítimos firmados</dt><dd>${v.modificados_legitimos}</dd></div>
+      <div><dt>Creados por la app</dt><dd>${v.creados_legitimos}</dd></div>
+      <div class="${v.comprometidos.length ? 'mal' : 'bien'}"><dt>Alterados</dt><dd>${v.comprometidos.length}</dd></div>
+      <div class="${v.eliminados.length ? 'mal' : 'bien'}"><dt>Eliminados</dt><dd>${v.eliminados.length}</dd></div>
+      <div class="${v.inyectados.length ? 'mal' : 'bien'}"><dt>Inyectados</dt><dd>${v.inyectados.length}</dd></div>
+      <div class="${v.canarios.comprometidos.length ? 'mal' : 'bien'}"><dt>Canarios intactos</dt><dd>${v.canarios.intactos}/${v.canarios.total}</dd></div>
+    </dl>
     <p>Hash raíz del manifiesto (S3 Object Lock):<br><span class="hash">${esc(v.raiz_manifiesto)}</span></p>
     <p>Hash raíz recalculado ahora sobre los ${v.total_original} registros originales:<br><span class="hash">${esc(v.raiz_actual)}</span></p>
-    <p class="grande ${v.raiz_coincide ? 'okc' : 'malc'}">${v.raiz_coincide ? '✅ COINCIDEN: los datos son idénticos a la línea base' : `≠ No coinciden${v.registros_afectados ? ` · ${v.registros_afectados} registros afectados` : ''}${v.modificados_legitimos ? ` · ${v.modificados_legitimos} cambios legítimos posteriores a la línea base` : ''}`}</p>
+    <p class="grande ${v.raiz_coincide ? 'okc' : 'malc'}">${v.raiz_coincide ? 'Coinciden: los datos son idénticos a la línea base' : `≠ No coinciden${v.registros_afectados ? ` · ${v.registros_afectados} registros afectados` : ''}${v.modificados_legitimos ? ` · ${v.modificados_legitimos} cambios legítimos posteriores a la línea base` : ''}`}</p>
     ${v.comprometidos.length + v.eliminados.length + v.inyectados.length ? `<p class="ayuda">Afectados: ${esc([...v.comprometidos.map((c) => c.id), ...v.eliminados, ...v.inyectados.map((c) => c.id)].slice(0, 60).join(', '))}</p>` : ''}
-    <p class="ayuda">Verificado ${esc(new Date(v.verificado).toLocaleString())}. El mismo cálculo se ejecuta solo cada 5 minutos (EventBridge Scheduler) y publica la métrica en CloudWatch.</p></div>`;
+    <p class="ayuda">Verificado ${esc(new Date(v.verificado).toLocaleString())}. El mismo cálculo se ejecuta solo cada 5 minutos (EventBridge Scheduler) y publica la métrica en CloudWatch.</p></section>`;
+  estado.verif = v; if (estado.datos.length) pintarCielo();
 }
 $('#btnRestTodo').onclick = (e) => conBoton(e.target, async () => {
   if (estado.rol !== 'santa') throw new Error('Requiere la clave de Santa');
   const r = await api('POST', '/restaurar/todo');
   aviso(`${r.restaurados} registros restaurados en ${ms(r.duracion_ms)}`, 'exito');
-  await verificar(); cargarDatos();
+  await cargarDatos(); await verificar();
 });
 $('#btnReiniciar').onclick = (e) => conBoton(e.target, async () => {
   if (!confirm('Reinicia los 1000 registros al dataset original (firmados), regenera la línea base y limpia los incidentes. La auditoría se conserva. ¿Continuar?')) return;
@@ -316,7 +338,7 @@ async function cargarEvidencia() {
     const e = await api('GET', '/evidencias');
     $('#evidencia').innerHTML = e.error ? `<p class="ayuda">Aún no hay manifiesto (${esc(e.error)}). Reinicie los datos.</p>` :
       `<p>s3://${esc(e.bucket)}/${esc(e.clave)}</p><p>Versión: <span class="hash">${esc(e.version)}</span></p>
-       <p>Bloqueo: <b>${esc(e.modo_bloqueo || '—')}</b> hasta <b>${esc(e.retenido_hasta ? new Date(e.retenido_hasta).toLocaleString() : '—')}</b> · escrito ${esc(new Date(e.modificado).toLocaleString())}</p>
+       <div class="cifras"><span>Bloqueo <b>${esc(e.modo_bloqueo || '—')}</b></span><span>Retenido hasta <b>${esc(e.retenido_hasta ? new Date(e.retenido_hasta).toLocaleString() : '—')}</b></span><span>Escrito <b>${esc(new Date(e.modificado).toLocaleString())}</b></span></div>
        <p class="ayuda">Con Object Lock, ni el Grinch con credenciales de administrador puede borrar ni sobrescribir esta versión durante la retención (en producción: modo COMPLIANCE).</p>`;
   } catch (er) { $('#evidencia').textContent = er.message; }
 }
@@ -324,6 +346,7 @@ async function cargarEvidencia() {
 // ------------------------------------------------------------------ Inicio
 (async () => {
   if (!API) { aviso('Falta config.js con API_URL', 'error'); return; }
+  FX.montar($('#v-panel .slot-arbol'));
   await cargarSesion();
   await cargarCatalogo().catch((e) => aviso(e.message, 'error'));
   cargarDatos();
