@@ -13,4 +13,11 @@ aws dynamodb update-item --region "$REGION" --table-name "$TABLA" --key '{"id_so
 aws dynamodb delete-item --region "$REGION" --table-name "$TABLA" --key '{"id_solicitud":{"S":"NAV-0030"}}'
 aws dynamodb delete-item --region "$REGION" --table-name "$TABLA" --key '{"id_solicitud":{"S":"NAV-0040"}}'
 set +x
-echo "Listo. Revise el Centro anti-Grinch de la web y su correo: el Guardian debio detectarlo en segundos."
+API=$(aws cloudformation describe-stacks --stack-name "$STACK" --region "$REGION" --query "Stacks[0].Outputs[?OutputKey=='ApiUrl'].OutputValue" --output text)
+echo "Ataque enviado. Esperando al Guardian..."
+sleep 8
+curl -s "$API/incidentes" | python3 -c '
+import sys, json
+i = json.load(sys.stdin)[0]
+print("Incidente %s: %s eventos, estado %s, detectado en %s ms" % (i["incidente_id"], i.get("eventos", 0), i["estado"], i.get("mttd_ms", 0)))
+print("Revise el Centro anti-Grinch de la web y el correo del Guardian.")'
