@@ -13,16 +13,16 @@
   let copos = [];
   function tamNieve() {
     nieve.width = innerWidth * DPR; nieve.height = innerHeight * DPR;
-    const n = innerWidth < 700 ? 45 : 110;
+    const n = innerWidth < 700 ? 35 : 80;
     copos = Array.from({ length: n }, () => ({
       x: Math.random(), y: Math.random(), r: 0.5 + Math.random() * 2.1,
-      v: 0.00025 + Math.random() * 0.0009, d: Math.random() * 6.28, o: 0.2 + Math.random() * 0.5,
+      v: 0.00025 + Math.random() * 0.0008, d: Math.random() * 6.28, o: 0.25 + Math.random() * 0.45,
     }));
   }
   function pintarNieve(t) {
     const w = nieve.width, h = nieve.height;
     cn.clearRect(0, 0, w, h);
-    cn.fillStyle = '#fff';
+    cn.fillStyle = '#9DB8D2';
     for (const c of copos) {
       if (!reducido) { c.y += c.v; c.x += Math.sin(c.d + t / 2400) * 0.00018; if (c.y > 1.02) { c.y = -0.02; c.x = Math.random(); } }
       cn.globalAlpha = c.o;
@@ -48,8 +48,8 @@
     gr.addColorStop(0, '#ffffff'); gr.addColorStop(0.18, color); gr.addColorStop(0.45, color + '55'); gr.addColorStop(1, color + '00');
     g.fillStyle = gr; g.fillRect(0, 0, 64, 64); return s;
   }
-  const SP = { oro: sprite('#F4C35A'), blanco: sprite('#FFE9C7'), rojo: sprite('#FF6B6E'), aurora: sprite('#5FE3B3'),
-    alarma: sprite('#E5484D'), lima: sprite('#B7D433') };
+  const SP = { oro: sprite('#FFC94D'), blanco: sprite('#FFF1D2'), rojo: sprite('#FF7A85'), aurora: sprite('#8FE9FF'),
+    alarma: sprite('#FF3B52'), lima: sprite('#C8F03A') };
   const TONOS = ['oro', 'blanco', 'oro', 'rojo', 'aurora', 'blanco'];
 
   const luces = Array.from({ length: N }, (_, i) => {
@@ -58,20 +58,40 @@
     return { t, a: i * 2.399963, r: (10 + 188 * t) * (0.7 + 0.3 * tier), tono: TONOS[(i * 7) % TONOS.length],
       fase: Math.random() * 6.28, estado: 'ok', previo: 'ok', golpe: 0, enciende: 0 };
   });
+  // Silueta pre-renderizada (una vez): sombra en la nieve, tronco y cinco pisos de ramas
+  const silueta = document.createElement('canvas');
+  silueta.width = W * DPR; silueta.height = H * DPR;
+  (() => {
+    const g = silueta.getContext('2d'); g.scale(DPR, DPR);
+    const gs = g.createRadialGradient(CX, BASE + 30, 8, CX, BASE + 30, 220);
+    gs.addColorStop(0, 'rgba(120,150,180,.28)'); gs.addColorStop(1, 'rgba(120,150,180,0)');
+    g.fillStyle = gs; g.beginPath(); g.ellipse(CX, BASE + 30, 220, 26, 0, 0, 6.283); g.fill();
+    g.fillStyle = '#7A5236'; g.beginPath(); g.roundRect(CX - 15, BASE - 10, 30, 44, 4); g.fill();
+    const pisos = 5;
+    for (let k = pisos - 1; k >= 0; k--) {
+      const t0 = k / pisos, t1 = (k + 1) / pisos;
+      const yTop = PUNTA - 18 + t0 * (BASE - PUNTA) * 0.92, yBot = PUNTA + t1 * (BASE - PUNTA);
+      const ancho = 26 + 196 * t1;
+      const gr = g.createLinearGradient(CX - ancho, 0, CX + ancho, 0);
+      gr.addColorStop(0, '#1C6B55'); gr.addColorStop(0.55, '#155C48'); gr.addColorStop(1, '#0F4A3A');
+      g.fillStyle = gr;
+      g.beginPath(); g.moveTo(CX, yTop);
+      g.quadraticCurveTo(CX + ancho * 0.45, yBot - (yBot - yTop) * 0.35, CX + ancho, yBot);
+      g.quadraticCurveTo(CX, yBot + 14, CX - ancho, yBot);
+      g.quadraticCurveTo(CX - ancho * 0.45, yBot - (yBot - yTop) * 0.35, CX, yTop);
+      g.fill();
+      // nieve sobre el borde de cada piso
+      g.strokeStyle = 'rgba(255,255,255,.85)'; g.lineWidth = 3; g.lineCap = 'round';
+      g.beginPath(); g.moveTo(CX - ancho * 0.92, yBot - 1); g.quadraticCurveTo(CX, yBot + 12, CX + ancho * 0.92, yBot - 1); g.stroke();
+    }
+  })();
   let estrella = 'ok';
   let rot = 0;
   let datosListos = false;
 
   function pintarArbol(t) {
     ca.clearRect(0, 0, W, H);
-    // suelo nevado y tronco
-    const gs = ca.createRadialGradient(CX, BASE + 40, 10, CX, BASE + 40, 230);
-    gs.addColorStop(0, 'rgba(234,242,246,.16)'); gs.addColorStop(1, 'rgba(234,242,246,0)');
-    ca.fillStyle = gs; ca.fillRect(0, BASE - 10, W, 120);
-    ca.fillStyle = '#3a2a22'; ca.fillRect(CX - 13, BASE - 4, 26, 34);
-    // silueta tenue del cono para dar volumen
-    ca.fillStyle = 'rgba(95,227,179,.025)';
-    ca.beginPath(); ca.moveTo(CX, PUNTA - 6); ca.lineTo(CX + 205, BASE); ca.lineTo(CX - 205, BASE); ca.closePath(); ca.fill();
+    ca.drawImage(silueta, 0, 0, W, H);
 
     ca.globalCompositeOperation = 'lighter';
     const tw = reducido ? 0 : t / 380;
@@ -87,7 +107,7 @@
         sp = SP.lima; tam = 9 + 10 * (1 - (t - l.golpe) / 900); alfa = 1;
       } else if (est === 'off') {
         ca.globalCompositeOperation = 'source-over';
-        ca.fillStyle = `rgba(110,135,160,${0.25 + prof * 0.25})`;
+        ca.fillStyle = `rgba(200,214,226,${0.35 + prof * 0.3})`;
         ca.beginPath(); ca.arc(x, y, 1.1, 0, 6.283); ca.fill();
         ca.globalCompositeOperation = 'lighter';
         continue;
@@ -111,12 +131,12 @@
     ca.drawImage(estrella === 'ok' ? SP.oro : SP.alarma, CX - 40 * pul, PUNTA - 64 - 40 * pul + 22, 80 * pul, 80 * pul);
     ca.globalCompositeOperation = 'source-over';
     ca.save(); ca.translate(CX, PUNTA - 20); ca.rotate(reducido ? 0 : Math.sin(t / 1800) * 0.06);
-    ca.fillStyle = estrella === 'ok' ? '#F4C35A' : '#E5484D';
+    ca.fillStyle = estrella === 'ok' ? '#F2B544' : '#C93446';
     ca.beginPath();
     for (let k = 0; k < 10; k++) { const rr = k % 2 ? 7 : 17; const an = -Math.PI / 2 + k * Math.PI / 5; ca.lineTo(Math.cos(an) * rr, Math.sin(an) * rr); }
     ca.closePath(); ca.fill(); ca.restore();
     if (!datosListos) {
-      ca.fillStyle = 'rgba(234,242,246,.6)'; ca.font = '15px "Atkinson Hyperlegible", sans-serif'; ca.textAlign = 'center';
+      ca.fillStyle = '#4E6377'; ca.font = '15px "Atkinson Hyperlegible", sans-serif'; ca.textAlign = 'center';
       ca.fillText('Encendiendo luces…', CX, BASE + 50);
     }
   }
