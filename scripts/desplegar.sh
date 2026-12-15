@@ -14,15 +14,15 @@ if [ -f "$CLAVES" ]; then source "$CLAVES"; fi
 : "${ALERT_EMAIL:?Defina ALERT_EMAIL=correo@dominio para las alertas}"
 CLAVE_ELFO="${CLAVE_ELFO:-elfo-$(openssl rand -hex 4)}"
 CLAVE_SANTA="${CLAVE_SANTA:-santa-$(openssl rand -hex 6)}"
-DOMINIO="${DOMINIO:-}"; CERT_ARN="${CERT_ARN:-}"
-printf 'ALERT_EMAIL=%q\nCLAVE_ELFO=%q\nCLAVE_SANTA=%q\nDOMINIO=%q\nCERT_ARN=%q\n' "$ALERT_EMAIL" "$CLAVE_ELFO" "$CLAVE_SANTA" "$DOMINIO" "$CERT_ARN" > "$CLAVES"
+DOMINIO="${DOMINIO:-}"; CERT_ARN="${CERT_ARN:-}"; REMITENTE="${REMITENTE:-}"
+printf 'ALERT_EMAIL=%q\nCLAVE_ELFO=%q\nCLAVE_SANTA=%q\nDOMINIO=%q\nCERT_ARN=%q\nREMITENTE=%q\n' "$ALERT_EMAIL" "$CLAVE_ELFO" "$CLAVE_SANTA" "$DOMINIO" "$CERT_ARN" "$REMITENTE" > "$CLAVES"
 chmod 600 "$CLAVES"
 
 echo "==> 1/5 Pruebas de la logica de deteccion"
 node scripts/probar-logica.mjs | tail -1
 
 # El modelo se pasa siempre: si no, CloudFormation reutiliza el valor del despliegue anterior
-PARAMS=("AlertEmail=$ALERT_EMAIL" "ClaveElfo=$CLAVE_ELFO" "ClaveSanta=$CLAVE_SANTA" "BedrockModelId=${BEDROCK_MODEL_ID:-us.anthropic.claude-haiku-4-5-20251001-v1:0}")
+PARAMS=("AlertEmail=$ALERT_EMAIL" "ClaveElfo=$CLAVE_ELFO" "ClaveSanta=$CLAVE_SANTA" "BedrockModelId=${BEDROCK_MODEL_ID:-us.anthropic.claude-haiku-4-5-20251001-v1:0}" "RemitenteAlertas=$REMITENTE")
 if [ -n "$DOMINIO" ] && [ -n "$CERT_ARN" ]; then PARAMS+=("DominioWeb=$DOMINIO" "CertificadoArn=$CERT_ARN"); fi
 
 echo "==> 2/5 Desplegando infraestructura con SAM ($STACK en $REGION). CloudFront tarda ~5 min la primera vez."

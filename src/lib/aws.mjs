@@ -7,6 +7,8 @@ import {
 import { SecretsManagerClient, GetSecretValueCommand } from '@aws-sdk/client-secrets-manager';
 import { S3Client, GetObjectCommand, PutObjectCommand, HeadObjectCommand } from '@aws-sdk/client-s3';
 import { SNSClient, PublishCommand } from '@aws-sdk/client-sns';
+import { SESv2Client, SendEmailCommand } from '@aws-sdk/client-sesv2';
+import { correoAlerta } from './correo.mjs';
 import {
   negocio, hashNegocio, firmar, verificarFirma, hashRaiz, esCanario, hashEntrada,
 } from './puro.mjs';
@@ -25,6 +27,7 @@ export const ddb = DynamoDBDocumentClient.from(new DynamoDBClient({}), {
 const sm = new SecretsManagerClient({});
 const s3 = new S3Client({});
 const sns = new SNSClient({});
+const ses = new SESv2Client({});
 
 let _secreto;
 export async function secreto() {
@@ -35,32 +38,75 @@ export async function secreto() {
   return _secreto;
 }
 
+/**
+ * Claves de los roles Elfo/Santa. Viven en Secrets Manager (no en variables de
+ * entorno visibles en la consola de Lambda). Compatibilidad: si no hay secreto, usa el entorno.
+ */
+let _roles;
+export async function clavesRoles() {
+  if (!_roles) {
+    if (process.env.SECRETO_ROLES) {
+      const r = await sm.send(new GetSecretValueCommand({ SecretId: process.env.SECRETO_ROLES }));
+      _roles = JSON.parse(r.SecretString);
+    } else {
+      _roles = { elfo: process.env.CLAVE_ELFO, santa: process.env.CLAVE_SANTA };
+    }
+  }
+  return _roles;
+}
+
 export const ahoraISO = () => new Date().toISOString();
 
-export async function escanearTodo(tabla, extra = {}) {
-  const out = [];
-  let ExclusiveStartKey;
-  do {
-    const r = await ddb.send(new ScanCommand({ TableName: tabla, ExclusiveStartKey, ...extra }));
-    out.push(...(r.Items || []));
-    ExclusiveStartKey = r.LastEvaluatedKey;
-  } while (ExclusiveStartKey);
-  return out;
+/**
+ * Scan completo en paralelo (Segment/TotalSegments): los segmentos se leen a la vez,
+ * asi que la latencia es la del segmento mas lento y no la suma de todas las paginas.
+ */
+export async function escanearTodo(tabla, extra = {}, segmentos = 4) {
+  const segmento = async (Segment) => {
+    const out = [];
+    let ExclusiveStartKey;
+    do {
+      const r = await ddb.send(new ScanCommand({ TableName: tabla, ExclusiveStartKey, Segment, TotalSegments: segmentos, ...extra }));
+      out.push(...(r.Items || []));
+      ExclusiveStartKey = r.LastEvaluatedKey;
+    } while (ExclusiveStartKey);
+    return out;
+  };
+  const partes = await Promise.all(Array.from({ length: segmentos }, (_, i) => segmento(i)));
+  return partes.flat();
+}
+
+/** Ejecuta fn sobre cada elemento con como maximo `limite` tareas a la vez; conserva el orden. */
+export async function enParalelo(elementos, limite, fn) {
+  const res = new Array(elementos.length);
+  let i = 0;
+  const trabajador = async () => {
+    while (i < elementos.length) {
+      const k = i++;
+      res[k] = await fn(elementos[k], k);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limite, elementos.length) }, trabajador));
+  return res;
 }
 
 export async function obtener(id) {
   return (await ddb.send(new GetCommand({ TableName: T.sol, Key: { id_solicitud: id }, ConsistentRead: true }))).Item || null;
 }
 
-export async function lotes(tabla, peticiones) {
-  for (let i = 0; i < peticiones.length; i += 25) {
-    let req = { [tabla]: peticiones.slice(i, i + 25) };
+/** BatchWrite en grupos de 25, varios grupos a la vez, con reintento de UnprocessedItems. */
+export async function lotes(tabla, peticiones, simultaneos = 4) {
+  const grupos = [];
+  for (let i = 0; i < peticiones.length; i += 25) grupos.push(peticiones.slice(i, i + 25));
+  await enParalelo(grupos, simultaneos, async (grupo) => {
+    let req = { [tabla]: grupo };
     for (let intento = 0; intento < 8 && Object.keys(req).length; intento++) {
       const r = await ddb.send(new BatchWriteCommand({ RequestItems: req }));
       req = r.UnprocessedItems || {};
       if (Object.keys(req).length) await new Promise((ok) => setTimeout(ok, 100 * 2 ** intento));
     }
-  }
+    if (Object.keys(req).length) throw new Error(`BatchWrite: quedaron ${req[tabla]?.length || 0} escrituras sin procesar en ${tabla}`);
+  });
 }
 
 // ------------------------------------------------------------------ Config
@@ -116,16 +162,31 @@ export async function guardarLineaBase(registros) {
   await s3.send(new PutObjectCommand({ Bucket: BUCKET, Key: 'linea-base/baseline.json', Body: JSON.stringify({ generado: manifiesto.generado, registros: base }), ContentType: 'application/json', ChecksumAlgorithm: 'SHA256' }));
   _base = { generado: manifiesto.generado, registros: base };
   _manifiesto = manifiesto;
+  _manifiestoEtag = pm.ETag;
   return { total: manifiesto.total, raiz: manifiesto.raiz, version_s3: pm.VersionId };
 }
 
 let _manifiesto;
+let _manifiestoEtag;
+/**
+ * Manifiesto de la linea base. Con forzar=true se revalida contra S3 con una
+ * peticion condicional (If-None-Match): si no cambio, S3 responde 304 sin cuerpo
+ * y se usa la copia en memoria, que es identica byte a byte.
+ */
 export async function manifiesto(forzar = false) {
   if (_manifiesto && !forzar) return _manifiesto;
   try {
-    const r = await s3.send(new GetObjectCommand({ Bucket: BUCKET, Key: 'linea-base/manifest.json' }));
+    const r = await s3.send(new GetObjectCommand({
+      Bucket: BUCKET, Key: 'linea-base/manifest.json',
+      ...(_manifiesto && _manifiestoEtag ? { IfNoneMatch: _manifiestoEtag } : {}),
+    }));
     _manifiesto = JSON.parse(await r.Body.transformToString());
-  } catch { _manifiesto = null; }
+    _manifiestoEtag = r.ETag;
+  } catch (e) {
+    if (e?.$metadata?.httpStatusCode === 304 || e?.name === 'NotModified') return _manifiesto;
+    _manifiesto = null;
+    _manifiestoEtag = undefined;
+  }
   return _manifiesto;
 }
 
@@ -214,8 +275,8 @@ export async function restaurarRegistro(id, actor, motivo) {
 }
 
 // ------------------------------------------------------------------ Verificador de integridad
-export async function verificarIntegridad() {
-  const [items, man, s] = await Promise.all([escanearTodo(T.sol), manifiesto(true), secreto()]);
+export async function verificarIntegridad(itemsPrevios) {
+  const [items, man, s] = await Promise.all([itemsPrevios || escanearTodo(T.sol), manifiesto(true), secreto()]);
   if (!man) return { error: 'No hay linea base. Ejecute el reinicio/carga inicial.' };
   const res = {
     verificado: ahoraISO(), manifiesto_generado: man.generado, total_original: man.total,
@@ -265,11 +326,32 @@ export async function verificarIntegridad() {
 }
 
 // ------------------------------------------------------------------ Incidentes y alertas
-export async function alertar(asunto, mensaje) {
-  if (!process.env.TOPIC_ALERTAS) return;
+/**
+ * Avisa a Santa. Primero intenta el correo HTML navideño por Amazon SES; si SES no está
+ * disponible (identidad sin verificar, cuenta en sandbox, etc.) usa el tema SNS con el
+ * mismo contenido en texto plano. Devuelve el canal usado.
+ */
+export async function alertar(datos) {
+  const correo = correoAlerta({ ...datos, web: datos.web || process.env.WEB_URL });
+  const para = process.env.ALERT_EMAIL;
+  if (para) {
+    try {
+      await ses.send(new SendEmailCommand({
+        FromEmailAddress: `Guardian del Polo Norte <${process.env.REMITENTE || para}>`,
+        Destination: { ToAddresses: [para] },
+        Content: { Simple: {
+          Subject: { Data: correo.asunto, Charset: 'UTF-8' },
+          Body: { Html: { Data: correo.html, Charset: 'UTF-8' }, Text: { Data: correo.texto, Charset: 'UTF-8' } },
+        } },
+      }));
+      return 'ses';
+    } catch (e) { console.warn(JSON.stringify({ evento: 'SES_NO_DISPONIBLE', error: e.name, mensaje: e.message })); }
+  }
+  if (!process.env.TOPIC_ALERTAS) return 'ninguno';
   try {
-    await sns.send(new PublishCommand({ TopicArn: process.env.TOPIC_ALERTAS, Subject: asunto.slice(0, 99), Message: mensaje }));
-  } catch (e) { console.error('SNS', e); }
+    await sns.send(new PublishCommand({ TopicArn: process.env.TOPIC_ALERTAS, Subject: correo.asuntoSns.slice(0, 99), Message: correo.texto }));
+    return 'sns';
+  } catch (e) { console.error('SNS', e); return 'error'; }
 }
 
 export function metrica(nombre, valor, unidad = 'Count') {
@@ -279,10 +361,15 @@ export function metrica(nombre, valor, unidad = 'Count') {
   }));
 }
 
+// Eventos separados por menos de esta pausa pertenecen al mismo ataque (un ataque masivo llega
+// en varios lotes del stream). Un ataque nuevo, unos segundos despues, abre su propio incidente,
+// con su alerta y su correo.
+const VENTANA_INCIDENTE_MS = 20000;
+
 export async function incidenteActivo(eventoMs) {
   const ahora = Date.now();
   const c = await leerConfig('INCIDENTE_ACTIVO');
-  if (c?.incidente_id && ahora - Number(c.ultimo_ms) < 120000) {
+  if (c?.incidente_id && ahora - Number(c.ultimo_ms) < VENTANA_INCIDENTE_MS) {
     await guardarConfig('INCIDENTE_ACTIVO', { incidente_id: c.incidente_id, ultimo_ms: ahora });
     return { id: c.incidente_id, nuevo: false };
   }
