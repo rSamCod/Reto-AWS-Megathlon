@@ -66,8 +66,23 @@ Cada decisión tiene tres partes: **qué elegimos**, **por qué** (frente a la a
 - **Evidencia:** manifiesto inmutable, cadena de auditoría e informe forense con Bedrock.
 
 ### D11. Roles con clave (Elfo / Santa) en lugar de Cognito
-- **Por qué:** prioridad de tiempo. El foco del reto es la integridad de los datos. Hoy las claves viajan por HTTPS y se comparan en tiempo constante en la Lambda.
+- **Por qué:** prioridad de tiempo. El foco del reto es la integridad de los datos. Las claves viajan por HTTPS, viven en **Secrets Manager** (no en variables de entorno de Lambda) y se comparan en tiempo constante.
+- **Endurecimiento:** una clave incorrecta recibe `401` con 400 ms de retardo y genera la métrica `ClaveInvalida`; API Gateway limita a 25 req/s. En el navegador la clave solo vive en `sessionStorage`.
 - **Mejora inmediata:** Amazon Cognito con un autorizador JWT en API Gateway (grupos Santa/Elfo), sin cambiar el resto de la arquitectura.
+
+### D12. Defensa en profundidad (si el Grinch entra por la web o roba una credencial)
+- **IAM append-only:** ni la API ni el Guardián tienen `UpdateItem`/`DeleteItem` sobre la auditoría; la API no tiene `s3:DeleteObject` sobre las evidencias.
+- **CloudFront** añade CSP (solo scripts propios), HSTS, `X-Frame-Options: DENY` y `nosniff`: un script inyectado no se ejecuta y la web no se puede incrustar.
+- **CORS cerrado** a la web propia; **validación de entrada** (nombres solo con letras, cuerpo máximo 8 KB); errores 500 sin detalles internos.
+
+### D13. Un agente de IA con herramientas, no un generador de texto
+El informe de un solo prompt resume datos que le damos masticados. El **Elfo Forense** recibe herramientas y decide qué investigar: con la Converse API de Bedrock (*tool use*), Claude Sonnet 4.6 llama en paralelo a 7 funciones de solo lectura (incidentes, auditoría encadenada, firma HMAC, línea base de S3, búsqueda en DynamoDB, verificación) y responde citando IDs reales. Controles:
+- **Mínimo privilegio:** ninguna herramienta escribe. `proponer_restauracion` solo prepara el plan; ejecutarlo exige el clic de Santa (*human in the loop*).
+- **Contra la inyección de prompts:** el prompt de sistema declara que los resultados de las herramientas son datos. Si el Grinch escribe instrucciones en un nombre o regalo, el agente lo reporta como hallazgo en vez de obedecer.
+- **Sin alucinar cifras:** cada número debe salir de una herramienta, y la web muestra qué consultó y cuánto tardó cada paso.
+- **Tiempo acotado:** máximo 6 rondas y 21 s de presupuesto (la API HTTP corta a 30 s); si se acaba, responde con lo que encontró.
+- **Costo:** unos USD 0,03 por pregunta; requiere clave de Elfo o Santa para que nadie lo use de forma anónima.
+- **Respaldo:** si Sonnet 4.6 no está disponible usa Haiku 4.5; la recuperación nunca depende de la IA.
 
 ---
 
@@ -111,3 +126,5 @@ Cada decisión tiene tres partes: **qué elegimos**, **por qué** (frente a la a
 10. **¿Qué es un registro canario?** Un señuelo que ningún proceso legítimo toca. Cualquier acceso indica que alguien está explorando: es una alerta temprana, con severidad crítica.
 11. **¿Cómo evitan que el Guardián se dispare a sí mismo?** Sus restauraciones van firmadas, con `origen=restauracion` y una versión mayor. El Guardián las clasifica como legítimas (está en las pruebas automatizadas).
 12. **¿Qué pasa si llegan eventos repetidos del stream?** La auditoría usa escritura condicional por número de secuencia (idempotente) y la restauración compara hashes antes de escribir.
+13. **¿La IA puede borrar o cambiar datos?** No. Sus 7 herramientas son de lectura; la única que "toca" la recuperación solo prepara una propuesta que Santa aprueba con su clave. Aunque el modelo fallara o lo manipularan, no tiene permisos para escribir.
+14. **¿Y si el Grinch esconde instrucciones en un registro para engañar a la IA?** Es inyección de prompts. El agente trata todo lo que devuelven las herramientas como datos y lo reporta como hallazgo; y aun si obedeciera, no tiene herramientas de escritura.
