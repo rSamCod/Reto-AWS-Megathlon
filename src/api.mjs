@@ -1,5 +1,8 @@
 // API del taller: CRUD firmado, verificador, restauracion, incidentes e informe IA.
 import { timingSafeEqual } from 'node:crypto';
+import { gzipSync } from 'node:zlib';
+import { datosPrueba } from './lib/correo.mjs';
+import { preguntarAlElfo } from './lib/agente.mjs';
 import { PutCommand, GetCommand } from '@aws-sdk/lib-dynamodb';
 import {
   CAMPOS, ESTADOS, negocio, evaluarReglas, verificarFirma, esCanario, catalogo,
@@ -8,19 +11,49 @@ import {
 import {
   T, ddb, secreto, escanearTodo, obtener, lotes, sellar, guardarConfig,
   autoreparacionActiva, historial, restaurarRegistro, verificarIntegridad, guardarLineaBase,
-  evidenciaManifiesto, eventosDeIncidente, sumarIncidente, alertar, ahoraISO,
+  evidenciaManifiesto, eventosDeIncidente, sumarIncidente, alertar, ahoraISO, enParalelo,
+  clavesRoles, metrica,
 } from './lib/aws.mjs';
 
+// Origenes web autorizados (CloudFront, dominio propio y la web de pruebas local)
+const ORIGENES = String(process.env.ORIGENES || '*').split(',').map((s) => s.trim()).filter(Boolean);
+const MAX_CUERPO = 8 * 1024;
+
+// Restauraciones simultaneas (ids distintos, sin conflicto entre si)
+const PARALELO_RESTAURAR = 10;
+
 const json = (code, body) => ({ statusCode: code, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+
+/** Comprime con gzip las respuestas grandes (la lista de 1000 solicitudes pasa de ~300 KB a ~30 KB). */
+function comprimir(resp, event) {
+  const acepta = String(event.headers?.['accept-encoding'] || '');
+  if (!resp?.body || resp.isBase64Encoded || resp.body.length < 2048 || !/\bgzip\b/i.test(acepta)) return resp;
+  return {
+    ...resp,
+    headers: { ...resp.headers, 'content-encoding': 'gzip', vary: 'accept-encoding' },
+    body: gzipSync(resp.body, { level: 6 }).toString('base64'),
+    isBase64Encoded: true,
+  };
+}
 class ErrorHttp extends Error { constructor(code, msg, extra) { super(msg); this.code = code; this.extra = extra; } }
 const igual = (a, b) => typeof a === 'string' && !!b && a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
 
-function rol(event) {
+async function rol(event) {
   const k = event.headers?.['x-clave'];
-  if (igual(k, process.env.CLAVE_SANTA)) return 'santa';
-  if (igual(k, process.env.CLAVE_ELFO)) return 'elfo';
-  return 'publico';
+  if (!k) return 'publico';
+  const c = await clavesRoles();
+  if (igual(k, c.santa)) return 'santa';
+  if (igual(k, c.elfo)) return 'elfo';
+  return 'invalida';
 }
+
+/** CORS: solo se refleja el origen si esta en la lista autorizada. */
+function cabecerasCors(event) {
+  const origen = event.headers?.origin;
+  const permitido = ORIGENES.includes('*') ? '*' : ORIGENES.includes(origen) ? origen : ORIGENES[0];
+  return { 'access-control-allow-origin': permitido, vary: 'origin' };
+}
+const SEGURIDAD = { 'x-content-type-options': 'nosniff', 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' };
 function exigir(r, ...permitidos) {
   if (!permitidos.includes(r)) throw new ErrorHttp(403, `Esta accion requiere el rol ${permitidos.join(' o ')}`);
 }
@@ -33,9 +66,8 @@ function validar(viejo, datos, r) {
 }
 
 // ------------------------------------------------------------------ CRUD
-async function listar() {
-  const s = await secreto();
-  const items = await escanearTodo(T.sol);
+async function listar(itemsPrevios) {
+  const [s, items] = await Promise.all([secreto(), itemsPrevios || escanearTodo(T.sol)]);
   return items
     .filter((i) => !esCanario(i) && !i.eliminado)
     .map((i) => ({ ...negocio(i), version: i.version, updated_by: i.updated_by, updated_at: i.updated_at, firma_valida: verificarFirma(i, s) }))
@@ -103,8 +135,7 @@ async function restaurarTodo(actor) {
   if (v.error) throw new ErrorHttp(400, v.error);
   const ids = [...v.comprometidos.map((c) => c.id), ...v.eliminados, ...v.inyectados.map((c) => c.id), ...v.canarios.comprometidos];
   const t0 = Date.now();
-  const resultados = [];
-  for (const id of ids) resultados.push(await restaurarRegistro(id, actor, 'Restauracion masiva tras verificacion'));
+  const resultados = await enParalelo([...new Set(ids)], PARALELO_RESTAURAR, (id) => restaurarRegistro(id, actor, 'Restauracion masiva tras verificacion'));
   return { restaurados: resultados.filter((r) => r.accion !== 'sin_cambios').length, duracion_ms: Date.now() - t0, resultados };
 }
 
@@ -113,8 +144,7 @@ async function rebobinar(incId, actor) {
   if (!eventos.length) throw new ErrorHttp(404, 'Incidente sin eventos');
   const ids = [...new Set(eventos.map((e) => e.id_solicitud))];
   const t0 = Date.now();
-  const resultados = [];
-  for (const id of ids) resultados.push(await restaurarRegistro(id, actor, `Rebobinado del incidente ${incId}`));
+  const resultados = await enParalelo(ids, PARALELO_RESTAURAR, (id) => restaurarRegistro(id, actor, `Rebobinado del incidente ${incId}`));
   const n = resultados.filter((r) => r.accion !== 'sin_cambios').length;
   const inc = (await ddb.send(new GetCommand({ TableName: T.inc, Key: { incidente_id: incId } }))).Item;
   const mttr = inc?.inicio ? Date.now() - Date.parse(inc.inicio) : null;
@@ -158,14 +188,28 @@ async function informe(incId) {
 
 // ------------------------------------------------------------------ Router
 export async function handler(event) {
+  const r = comprimir(await rutear(event), event);
+  r.headers = { ...SEGURIDAD, ...cabecerasCors(event), ...r.headers };
+  return r;
+}
+
+async function rutear(event) {
   const metodo = event.requestContext?.http?.method;
   // Preflight CORS: la ruta ANY /{proxy+} tambien recibe OPTIONS
   if (metodo === 'OPTIONS') {
-    return { statusCode: 204, headers: { 'access-control-allow-origin': '*', 'access-control-allow-methods': 'GET,POST,PUT,DELETE,OPTIONS', 'access-control-allow-headers': 'content-type,x-clave', 'access-control-max-age': '600' }, body: '' };
+    return { statusCode: 204, headers: { 'access-control-allow-methods': 'GET,POST,PUT,DELETE,OPTIONS', 'access-control-allow-headers': 'content-type,x-clave', 'access-control-max-age': '600' }, body: '' };
   }
+  if (event.body && event.body.length > MAX_CUERPO) return json(413, { error: 'Cuerpo demasiado grande' });
   const ruta = (event.rawPath || '/').replace(/\/+$/, '') || '/';
-  const p = ruta.split('/').filter(Boolean).map(decodeURIComponent);
-  const r = rol(event);
+  let p;
+  try { p = ruta.split('/').filter(Boolean).map(decodeURIComponent); } catch { return json(400, { error: 'Ruta invalida' }); }
+  const r = await rol(event);
+  if (r === 'invalida') {
+    // Clave enviada pero incorrecta: se rechaza (no se degrada a publico) y se frena la fuerza bruta
+    metrica('ClaveInvalida', 1);
+    await new Promise((ok) => setTimeout(ok, 400));
+    return json(401, { error: 'Clave incorrecta' });
+  }
   const actor = r === 'santa' ? 'santa' : r === 'elfo' ? 'elfo' : 'anonimo';
   let body = {};
   try { body = event.body ? JSON.parse(event.isBase64Encoded ? Buffer.from(event.body, 'base64').toString() : event.body) : {}; } catch { return json(400, { error: 'JSON invalido' }); }
@@ -183,6 +227,12 @@ export async function handler(event) {
       case 'PUT /solicitudes': exigir(r, 'elfo', 'santa'); return json(200, await actualizar(p[1], body, r, actor));
       case 'DELETE /solicitudes': exigir(r, 'elfo', 'santa'); return json(200, await borrarLogico(p[1], actor));
       case 'GET /verificar': return json(200, await verificarIntegridad());
+      // Lista + verificacion con UN solo scan de la tabla (antes eran dos peticiones y dos scans)
+      case 'GET /tablero': {
+        const items = await escanearTodo(T.sol);
+        const [solicitudes, verificacion] = await Promise.all([listar(items), verificarIntegridad(items)]);
+        return json(200, { solicitudes, verificacion: verificacion.error ? null : verificacion });
+      }
       case 'GET /evidencias': return json(200, await evidenciaManifiesto());
       case 'POST /restaurar':
         exigir(r, 'santa');
@@ -203,6 +253,16 @@ export async function handler(event) {
         if (p[2] === 'rebobinar') return json(200, await rebobinar(p[1], actor));
         if (p[2] === 'informe') return json(200, await informe(p[1]));
         break;
+      case 'POST /agente': {
+        // Elfo Forense (Bedrock + tool use). Con clave para que nadie gaste Bedrock de forma anonima
+        exigir(r, 'elfo', 'santa');
+        const pregunta = String(body.pregunta || '').trim();
+        if (!pregunta || pregunta.length > 600) return json(400, { error: 'Escribe una pregunta de hasta 600 caracteres' });
+        const conv = Array.isArray(body.conversacion) ? body.conversacion.slice(-6) : [];
+        const res = await preguntarAlElfo(pregunta, conv, [process.env.AGENTE_MODEL_ID, process.env.BEDROCK_MODEL_ID]);
+        console.log(JSON.stringify({ evento: 'ELFO_FORENSE', actor, modelo: res.modelo, ms: res.ms, vueltas: res.vueltas, herramientas: res.pasos.map((p) => p.herramienta), tokens: res.tokens }));
+        return json(200, res);
+      }
       case 'GET /config': return json(200, { autoreparacion: await autoreparacionActiva() });
       case 'PUT /config':
         exigir(r, 'santa');
@@ -211,7 +271,7 @@ export async function handler(event) {
       case 'POST /admin':
         exigir(r, 'santa');
         if (p[1] === 'reiniciar') return json(200, await reiniciar(body.limpiar_incidentes !== false));
-        if (p[1] === 'probar-alerta') { await alertar('[PRUEBA] Guardian del Polo Norte', 'Alerta de prueba: el canal SNS funciona.'); return json(200, { ok: true }); }
+        if (p[1] === 'probar-alerta') { const canal = await alertar(datosPrueba()); return json(200, { ok: true, canal }); }
         break;
       default: break;
     }
@@ -219,7 +279,9 @@ export async function handler(event) {
   } catch (e) {
     if (e instanceof ErrorHttp) return json(e.code, { error: e.message, ...(e.extra || {}) });
     if (e.name === 'ConditionalCheckFailedException') return json(409, { error: 'Conflicto de version: recargue' });
-    console.error(e);
-    return json(500, { error: e.message });
+    // El detalle queda en CloudWatch Logs; al cliente no se le filtran nombres internos
+    const ref = event.requestContext?.requestId || Date.now().toString(36);
+    console.error(JSON.stringify({ ref, error: e.name, mensaje: e.message, stack: e.stack }));
+    return json(500, { error: `Error interno del servidor (ref. ${ref})` });
   }
 }

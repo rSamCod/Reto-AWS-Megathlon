@@ -23,6 +23,10 @@ Parameters:
     Type: String
     Default: us.anthropic.claude-haiku-4-5-20251001-v1:0
     Description: Modelo/perfil de inferencia de Bedrock para el informe forense.
+  AgenteModelId:
+    Type: String
+    Default: us.anthropic.claude-sonnet-4-6
+    Description: Modelo del agente Elfo Forense (Bedrock Converse con tool use). Si no esta disponible usa BedrockModelId.
   DominioWeb:
     Type: String
     Default: ''
@@ -31,6 +35,10 @@ Parameters:
     Type: String
     Default: ''
     Description: (Opcional) ARN del certificado ACM en us-east-1 para DominioWeb (scripts/certificado.sh).
+  RemitenteAlertas:
+    Type: String
+    Default: ''
+    Description: (Opcional) Remitente del correo HTML de alertas, p. ej. guardian@navidad.midominio.com (dominio verificado en SES). Vacio = AlertEmail.
 
 Conditions:
   TieneDominio: !And
@@ -41,7 +49,9 @@ Globals:
   Function:
     Runtime: nodejs22.x
     Architectures: [arm64]
-    MemorySize: 512
+    # 1024 MB: Lambda asigna CPU en proporcion a la memoria; firmar/verificar 1000 HMAC,
+    # comprimir y serializar JSON va casi el doble de rapido y el costo sigue en centavos.
+    MemorySize: 1024
     Timeout: 29
     CodeUri: src/
     Tracing: Active
@@ -54,9 +64,17 @@ Globals:
         BUCKET_EVIDENCIAS: !Ref BucketEvidencias
         TOPIC_ALERTAS: !Ref TopicAlertas
         SECRETO_FIRMA: !Ref SecretoFirma
-        CLAVE_ELFO: !Ref ClaveElfo
-        CLAVE_SANTA: !Ref ClaveSanta
+        SECRETO_ROLES: !Ref SecretoRoles
+        ORIGENES: !If
+          - TieneDominio
+          - !Sub 'https://${WebDistribution.DomainName},https://${DominioWeb},http://localhost:5178'
+          - !Sub 'https://${WebDistribution.DomainName},http://localhost:5178'
         BEDROCK_MODEL_ID: !Ref BedrockModelId
+        AGENTE_MODEL_ID: !Ref AgenteModelId
+        # Correo HTML de alertas por SES (si la identidad esta verificada); si no, SNS
+        ALERT_EMAIL: !Ref AlertEmail
+        REMITENTE: !Ref RemitenteAlertas
+        WEB_URL: !If [TieneDominio, !Sub 'https://${DominioWeb}', !Sub 'https://${WebDistribution.DomainName}']
 
 Resources:
   # ---------------------------------------------------------------- Secretos
@@ -67,6 +85,13 @@ Resources:
       GenerateSecretString:
         PasswordLength: 48
         ExcludePunctuation: true
+
+  # Claves de los roles Elfo/Santa: en Secrets Manager, no en variables de entorno visibles.
+  SecretoRoles:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Description: Claves de acceso de los roles Elfo (operador) y Santa (administrador).
+      SecretString: !Sub '{"elfo":"${ClaveElfo}","santa":"${ClaveSanta}"}'
 
   # ---------------------------------------------------------------- Datos
   TablaSolicitudes:
@@ -163,7 +188,11 @@ Resources:
     Type: AWS::Serverless::HttpApi
     Properties:
       CorsConfiguration:
-        AllowOrigins: ['*']
+        # Solo la web propia (CloudFront / dominio) y la web de pruebas local
+        AllowOrigins:
+          - !Sub 'https://${WebDistribution.DomainName}'
+          - !If [TieneDominio, !Sub 'https://${DominioWeb}', !Sub 'https://${WebDistribution.DomainName}']
+          - http://localhost:5178
         AllowMethods: [GET, POST, PUT, DELETE, OPTIONS]
         AllowHeaders: [content-type, x-clave]
       DefaultRouteSettings:
@@ -177,16 +206,29 @@ Resources:
       Handler: api.handler
       Policies:
         - DynamoDBCrudPolicy: { TableName: !Ref TablaSolicitudes }
-        - DynamoDBCrudPolicy: { TableName: !Ref TablaAuditoria }
+        # La API solo LEE la auditoria: no puede alterarla ni borrarla (append-only por IAM)
+        - DynamoDBReadPolicy: { TableName: !Ref TablaAuditoria }
         - DynamoDBCrudPolicy: { TableName: !Ref TablaIncidentes }
         - DynamoDBCrudPolicy: { TableName: !Ref TablaConfig }
-        - S3CrudPolicy: { BucketName: !Ref BucketEvidencias }
         - AWSSecretsManagerGetSecretValuePolicy: { SecretArn: !Ref SecretoFirma }
+        - AWSSecretsManagerGetSecretValuePolicy: { SecretArn: !Ref SecretoRoles }
         - SNSPublishMessagePolicy: { TopicName: !GetAtt TopicAlertas.TopicName }
         - Statement:
             - Effect: Allow
+              Action: ses:SendEmail
+              Resource: !Sub 'arn:aws:ses:${AWS::Region}:${AWS::AccountId}:identity/*'
+            # Evidencias: leer y escribir la linea base, nunca borrar (sin s3:DeleteObject)
+            - Effect: Allow
+              Action: [s3:GetObject, s3:PutObject]
+              Resource: !Sub '${BucketEvidencias.Arn}/linea-base/*'
+            - Effect: Allow
+              Action: s3:ListBucket
+              Resource: !GetAtt BucketEvidencias.Arn
+            - Effect: Allow
               Action: [bedrock:InvokeModel, bedrock:Converse]
-              Resource: '*'
+              Resource:
+                - !Sub 'arn:aws:bedrock:*:${AWS::AccountId}:inference-profile/*'
+                - 'arn:aws:bedrock:*::foundation-model/anthropic.*'
             - Effect: Allow
               Action: [aws-marketplace:ViewSubscriptions, aws-marketplace:Subscribe]
               Resource: '*'
@@ -208,12 +250,21 @@ Resources:
       Timeout: 120
       Policies:
         - DynamoDBCrudPolicy: { TableName: !Ref TablaSolicitudes }
-        - DynamoDBCrudPolicy: { TableName: !Ref TablaAuditoria }
+        # Auditoria append-only: puede anadir entradas, no modificarlas ni borrarlas
+        - DynamoDBReadPolicy: { TableName: !Ref TablaAuditoria }
+        - Statement:
+            - Effect: Allow
+              Action: dynamodb:PutItem
+              Resource: !GetAtt TablaAuditoria.Arn
         - DynamoDBCrudPolicy: { TableName: !Ref TablaIncidentes }
         - DynamoDBCrudPolicy: { TableName: !Ref TablaConfig }
         - S3ReadPolicy: { BucketName: !Ref BucketEvidencias }
         - AWSSecretsManagerGetSecretValuePolicy: { SecretArn: !Ref SecretoFirma }
         - SNSPublishMessagePolicy: { TopicName: !GetAtt TopicAlertas.TopicName }
+        - Statement:
+            - Effect: Allow
+              Action: ses:SendEmail
+              Resource: !Sub 'arn:aws:ses:${AWS::Region}:${AWS::AccountId}:identity/*'
       Events:
         Cambios:
           Type: DynamoDB
@@ -237,6 +288,7 @@ Resources:
         Variables:
           SECRETO_FIRMA: ''
       Policies:
+        - AWSSecretsManagerGetSecretValuePolicy: { SecretArn: !Ref SecretoRoles }
         - Statement:
             - Effect: Allow
               Action: [dynamodb:Scan, dynamodb:GetItem, dynamodb:UpdateItem, dynamodb:DeleteItem, dynamodb:PutItem]
@@ -362,6 +414,24 @@ Resources:
         SigningBehavior: always
         SigningProtocol: sigv4
 
+  # Cabeceras de seguridad en cada respuesta de la web (CSP, HSTS, anti-clickjacking)
+  WebCabeceras:
+    Type: AWS::CloudFront::ResponseHeadersPolicy
+    Properties:
+      ResponseHeadersPolicyConfig:
+        Name: !Sub 'seguridad-${AWS::StackName}'
+        SecurityHeadersConfig:
+          StrictTransportSecurity: { AccessControlMaxAgeSec: 31536000, IncludeSubdomains: true, Override: true }
+          ContentTypeOptions: { Override: true }
+          FrameOptions: { FrameOption: DENY, Override: true }
+          ReferrerPolicy: { ReferrerPolicy: strict-origin-when-cross-origin, Override: true }
+          ContentSecurityPolicy:
+            Override: true
+            ContentSecurityPolicy: !Sub "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self' https://*.execute-api.${AWS::Region}.amazonaws.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'"
+        CustomHeadersConfig:
+          Items:
+            - { Header: Permissions-Policy, Value: 'camera=(), microphone=(), geolocation=()', Override: true }
+
   WebDistribution:
     Type: AWS::CloudFront::Distribution
     Properties:
@@ -386,6 +456,7 @@ Resources:
           TargetOriginId: web
           ViewerProtocolPolicy: redirect-to-https
           CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad   # CachingDisabled (demo siempre fresca)
+          ResponseHeadersPolicyId: !Ref WebCabeceras
           Compress: true
 
   BucketWebPolicy:
