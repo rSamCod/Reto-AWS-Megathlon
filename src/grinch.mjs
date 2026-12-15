@@ -7,12 +7,26 @@ import { timingSafeEqual } from 'node:crypto';
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
 import { DynamoDBDocumentClient, ScanCommand, UpdateCommand, DeleteCommand, PutCommand } from '@aws-sdk/lib-dynamodb';
 
+import { SecretsManagerClient, GetSecretValueCommand } from '@aws-sdk/client-secrets-manager';
+
 const ddb = DynamoDBDocumentClient.from(new DynamoDBClient({}));
+const sm = new SecretsManagerClient({});
+// Solo lee el secreto de ROLES (para comprobar que quien lanza el simulador es Santa).
+// NO tiene permiso sobre el secreto de FIRMA: por eso sus escrituras nunca salen firmadas.
+let _santa;
+async function claveSanta() {
+  if (_santa === undefined) {
+    _santa = process.env.SECRETO_ROLES
+      ? JSON.parse((await sm.send(new GetSecretValueCommand({ SecretId: process.env.SECRETO_ROLES }))).SecretString).santa
+      : process.env.CLAVE_SANTA;
+  }
+  return _santa;
+}
 const TABLA = process.env.TABLA_SOLICITUDES;
 const CANARIOS = ['NAV-9001', 'NAV-9002', 'NAV-9003'];
 
 const resp = (code, body) => ({ statusCode: code, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
-const igual = (a, b) => typeof a === 'string' && a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
+const igual = (a, b) => typeof a === 'string' && typeof b === 'string' && a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
 const barajar = (a) => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
 
 const cli = {
@@ -80,7 +94,7 @@ async function inyectar() {
 }
 
 export async function handler(event) {
-  if (!igual(event.headers?.['x-clave'], process.env.CLAVE_SANTA)) return resp(403, { error: 'Solo Santa puede lanzar el simulador' });
+  if (!igual(event.headers?.['x-clave'], await claveSanta())) return resp(403, { error: 'Solo Santa puede lanzar el simulador' });
   const tipo = event.pathParameters?.tipo;
   const n = Math.min(Number(event.queryStringParameters?.n) || (tipo === 'eliminar' ? 30 : 8), 100);
   const inicio = Date.now();

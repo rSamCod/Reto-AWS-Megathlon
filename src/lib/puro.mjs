@@ -10,6 +10,7 @@ export const CAMPOS = [
 export const NUMERICOS = new Set(['edad', 'cantidad']);
 export const ESTADOS = ['Pendiente', 'En preparacion', 'Listo para envio', 'Enviado', 'Entregado'];
 export const CANARIOS = ['NAV-9001', 'NAV-9002', 'NAV-9003'];
+const TEXTO_NOMBRE = /^\p{L}[\p{L} '.-]{0,39}$/u;
 
 export const sha256 = (s) => createHash('sha256').update(s, 'utf8').digest('hex');
 
@@ -126,6 +127,8 @@ export function evaluarReglas(viejo, nuevo, cat = catalogo()) {
   else if (n.edad < g.min || n.edad > g.max) r.push('regalo_incompatible_con_edad');
   if (!/^\d{4}-\d{2}-\d{2}$/.test(n.fecha_solicitud)) r.push('fecha_invalida');
   if (!n.nombre.trim() || !n.apellido.trim()) r.push('nombre_vacio');
+  // Solo letras, espacios, apostrofo, punto y guion; maximo 40: bloquea HTML/scripts y textos basura
+  else if (!TEXTO_NOMBRE.test(n.nombre) || !TEXTO_NOMBRE.test(n.apellido)) r.push('texto_invalido');
   if (viejo) {
     const v = negocio(viejo);
     const iv = ESTADOS.indexOf(v.estado_entrega);
