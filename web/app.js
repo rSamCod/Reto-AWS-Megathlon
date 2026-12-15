@@ -6,7 +6,8 @@ const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const ms = (n) => (n == null ? '—' : n < 1000 ? `${n} ms` : `${(n / 1000).toFixed(1)} s`);
 const hora = (iso) => (iso ? new Date(iso).toLocaleTimeString() : '—');
 
-const estado = { clave: localStorage.getItem('clave') || '', rol: 'publico', datos: [], catalogo: null, pagina: 0, filtrados: [] };
+localStorage.removeItem('clave'); // versiones anteriores la dejaban guardada para siempre
+const estado = { clave: sessionStorage.getItem('clave') || '', rol: 'publico', datos: [], catalogo: null, pagina: 0, filtrados: [] };
 
 async function api(metodo, ruta, cuerpo) {
   const r = await fetch(API + ruta, {
@@ -15,14 +16,47 @@ async function api(metodo, ruta, cuerpo) {
     body: cuerpo ? JSON.stringify(cuerpo) : undefined,
   });
   const j = await r.json().catch(() => ({}));
+  if (r.status === 401 && estado.clave) {
+    estado.clave = ''; sessionStorage.removeItem('clave'); estado.rol = 'publico'; pintarRol();
+    throw new Error('La clave no es válida. Vuelva a ingresarla.');
+  }
   if (!r.ok) throw new Error((j.error || j.message || `HTTP ${r.status}`) + (j.reglas ? `: ${j.reglas.join(', ')}` : ''));
   return j;
 }
-function aviso(txt, tipo = '') {
+// ------------------------------------------------------------------ Avisos
+const MOV_REDUCIDO = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const TITULO_AVISO = { exito: 'Hecho', error: 'No se pudo completar', '': 'Aviso' };
+const ICONO_AVISO = { exito: '✓', error: '!', '': 'i' };
+function cerrarAviso(d) {
+  if (!d || d.classList.contains('sale')) return;
+  clearTimeout(d._t);
+  if (MOV_REDUCIDO) { d.remove(); return; }
+  d.classList.add('sale'); d.addEventListener('animationend', () => d.remove(), { once: true });
+}
+function aviso(txt, tipo = '', titulo) {
+  const cont = $('#toast');
+  const dur = tipo === 'error' ? 9000 : 6000;
+  // El mismo mensaje repetido no apila tarjetas: suma un contador y reinicia la cuenta atrás
+  const igual = [...cont.children].find((d) => d.dataset.txt === txt && !d.classList.contains('sale'));
+  if (igual) {
+    igual.dataset.n = Number(igual.dataset.n || 1) + 1;
+    $('.veces', igual).textContent = `×${igual.dataset.n}`;
+    const c = $('.cuenta', igual); c.style.animation = 'none'; void c.offsetWidth; c.style.animation = '';
+    clearTimeout(igual._t); if (MOV_REDUCIDO) igual._t = setTimeout(() => cerrarAviso(igual), dur);
+    return;
+  }
+  while (cont.children.length >= 3) { const v = cont.firstElementChild; v.remove(); }
   const d = document.createElement('div');
-  d.className = tipo; d.textContent = txt;
-  $('#toast').appendChild(d);
-  setTimeout(() => d.remove(), 6000);
+  d.className = `toast ${tipo}`; d.dataset.txt = txt;
+  d.setAttribute('role', tipo === 'error' ? 'alert' : 'status');
+  d.style.setProperty('--dur', `${dur}ms`);
+  d.innerHTML = `<span class="ico" aria-hidden="true">${ICONO_AVISO[tipo] || 'i'}</span>
+    <div><b>${esc(titulo || TITULO_AVISO[tipo] || 'Aviso')} <span class="veces"></span></b><p>${esc(txt)}</p></div>
+    <button class="cerrar" aria-label="Cerrar aviso">×</button><i class="cuenta" aria-hidden="true"></i>`;
+  $('.cerrar', d).onclick = () => cerrarAviso(d);
+  $('.cuenta', d).addEventListener('animationend', () => cerrarAviso(d));
+  if (MOV_REDUCIDO) d._t = setTimeout(() => cerrarAviso(d), dur);
+  cont.appendChild(d);
 }
 async function conBoton(btn, fn) {
   btn.disabled = true;
@@ -30,17 +64,31 @@ async function conBoton(btn, fn) {
 }
 
 // ------------------------------------------------------------------ Sesion
-async function cargarSesion() {
-  try { estado.rol = (await api('GET', '/sesion')).rol; } catch { estado.rol = 'publico'; }
+function pintarRol() {
   const r = $('#rol');
-  r.textContent = { santa: '🎅 Santa (admin)', elfo: '🧝 Elfo (operador)', publico: 'Público (solo lectura)' }[estado.rol];
+  r.textContent = { santa: '🎅 Santa (admin)', elfo: '🧝 Elfo (operador)', publico: 'Público (solo lectura)' }[estado.rol] || 'Público (solo lectura)';
   r.className = `insignia ${estado.rol}`;
+  $('#btnClave').textContent = estado.clave ? 'Cambiar clave' : 'Ingresar clave';
+}
+async function cargarSesion() {
+  try { estado.rol = (await api('GET', '/sesion')).rol; } catch (e) { estado.rol = 'publico'; if (estado.clave === '') aviso(e.message, 'error', 'Clave rechazada'); }
+  pintarRol();
 }
 $('#btnClave').onclick = () => {
   abrirDialogo(`<h3>Ingresar clave</h3><p class="ayuda">Elfo: puede crear y editar solicitudes. Santa: además restaura, rebobina incidentes y lanza el simulador.</p>
-    <input id="inClave" type="password" style="width:100%" value="${esc(estado.clave)}" autocomplete="off">
-    <div class="pie"><button value="cancel" class="sec">Cancelar</button><button id="okClave" value="ok">Entrar</button></div>`);
-  $('#okClave').onclick = async () => { estado.clave = $('#inClave').value.trim(); localStorage.setItem('clave', estado.clave); await cargarSesion(); };
+    <label for="inClave" class="ayuda">Clave de acceso</label>
+    <input id="inClave" type="password" style="width:100%;margin-top:6px" autocomplete="off">
+    <p class="ayuda">La clave solo se guarda mientras esta pestaña esté abierta.</p>
+    <div class="pie">${estado.clave ? '<button id="salirClave" value="cancel" class="sec izq">Cerrar sesión</button>' : ''}<button value="cancel" class="sec">Cancelar</button><button id="okClave" value="ok">Entrar</button></div>`);
+  $('#okClave').onclick = async () => {
+    estado.clave = $('#inClave').value.trim(); sessionStorage.setItem('clave', estado.clave);
+    pintarRol();
+  await cargarSesion();
+  vigilar();
+    if (estado.rol !== 'publico') aviso(`Sesión iniciada como ${estado.rol === 'santa' ? 'Santa' : 'Elfo'}`, 'exito');
+  };
+  const s = $('#salirClave');
+  if (s) s.onclick = () => { estado.clave = ''; sessionStorage.removeItem('clave'); estado.rol = 'publico'; pintarRol(); aviso('Sesión cerrada', 'exito'); };
 };
 
 // ------------------------------------------------------------------ Pestanas
@@ -49,6 +97,9 @@ function irA(v) {
   $$('#pestanas button').forEach((x) => x.classList.toggle('activa', x.dataset.vista === v));
   $$('.vista').forEach((x) => x.classList.toggle('activa', x.id === `v-${v}`));
   const slot = $(`#v-${v} .slot-arbol`); if (slot) FX.montar(slot);
+  $('#elfoFlota').hidden = v !== 'seguridad';
+  document.body.classList.toggle('con-elfo', v === 'seguridad');
+  if (v !== 'seguridad') abrirElfo(false);
   if (v === 'seguridad') { cargarIncidentes(); cargarConfig(); cargarDatos(); }
   if (v === 'integridad') cargarEvidencia();
   if (v === 'panel' || v === 'solicitudes') cargarDatos();
@@ -57,7 +108,12 @@ function irA(v) {
 // ------------------------------------------------------------------ Datos y panel
 async function cargarDatos() {
   try {
-    const [datos, v] = await Promise.all([api('GET', '/solicitudes'), api('GET', '/verificar').catch(() => null)]);
+    // Una sola peticion (un solo scan en el servidor); si la API aun no tiene /tablero, se usa la forma anterior
+    let datos, v;
+    if (!estado.sinTablero) {
+      try { ({ solicitudes: datos, verificacion: v } = await api('GET', '/tablero')); } catch { estado.sinTablero = true; }
+    }
+    if (!datos) [datos, v] = await Promise.all([api('GET', '/solicitudes'), api('GET', '/verificar').catch(() => null)]);
     estado.datos = datos; estado.verif = v;
     pintarPanel(); filtrar(); pintarCielo();
   } catch (e) { aviso(`No se pudo cargar: ${e.message}`, 'error'); }
@@ -95,7 +151,7 @@ function pintarPanel() {
     ['Regalos a entregar', regalos, ''],
     ['Entregados', porEstado['Entregado'] || 0, ''],
     ['Con firma inválida', malos, malos ? 'mal' : 'bien'],
-    ['Integridad (firmas)', `${d.length ? (((d.length - malos) / d.length) * 100).toFixed(1) : 0}%`, malos ? 'mal' : 'bien'],
+    ['Integridad (firmas)', `${d.length ? Number((((d.length - malos) / d.length) * 100).toFixed(1)) : 0} %`, malos ? 'mal' : 'bien'],
   ].map(([t, v, c]) => `<div class="${c}"><dt>${t}</dt><dd>${v}</dd></div>`).join('');
   $('#graf-estado').classList.add('pasos');
   barras($('#graf-estado'), porEstado, estado.catalogo && estado.catalogo.estados); barras($('#graf-pais'), porPais);
@@ -195,7 +251,7 @@ function diffTxt(a, b) {
 // ------------------------------------------------------------------ Centro anti-Grinch
 const PASOS = ['ataque', 'stream', 'guardian', 'alerta', 'repara', 'verifica'];
 function flujo(hasta, activo) {
-  $('#flujo li').forEach((d) => {
+  $$('#flujo li').forEach((d) => {
     const i = PASOS.indexOf(d.dataset.paso);
     d.classList.toggle('hecho', i < hasta); d.classList.toggle('on', i === activo);
   });
@@ -229,6 +285,7 @@ async function atacar(tipo) {
     if (inc && Date.parse(inc.fin || inc.detectado) > Date.now() - 60000 && inc.eventos >= Math.min(r.total, 1)) break;
   }
   flujo(3, 3); await cargarIncidentes();
+  if (inc) { vistos.set(inc.incidente_id, inc); alertaGuardian({ inc }); }
   if (inc) term(`# 🛡️ Guardián: incidente ${inc.incidente_id} · ${inc.eventos} eventos · detectado en ${ms(inc.mttd_ms)} · estado ${inc.estado}`, 'c');
   await espera(800);
   if (inc && inc.estado === 'autorreparado') {
@@ -237,6 +294,8 @@ async function atacar(tipo) {
     const v = await api('GET', '/verificar');
     term(`# ✅ Verificación: ${v.estado} · integridad ${v.integridad_pct}% · raíz SHA-256 ${v.raiz_coincide ? 'COINCIDE' : 'difiere'} con el manifiesto`, 'c');
     flujo(6, -1);
+    const fin = (await api('GET', '/incidentes').catch(() => [])).find((x) => x.incidente_id === inc.incidente_id);
+    if (fin) { vistos.set(fin.incidente_id, fin); alertaGuardian({ inc: fin }); }
   } else {
     flujo(4, 4); term('# Auto-reparación desactivada: revise el incidente y pulse "Rebobinar incidente".', 'c');
     cargarDatos();
@@ -305,6 +364,9 @@ function md(txt) {
   for (const l of String(txt).split('\n')) {
     if (/^\s*\|/.test(l)) { if (lista) { out.push('</ul>'); lista = false; } tabla.push(l.trim()); continue; }
     if (tabla.length) cerrar();
+    if (/^\s*(-{3,}|\*{3,})\s*$/.test(l)) { cerrar(); out.push('<hr>'); continue; }
+    const cita = l.match(/^\s*>\s?(.*)/);
+    if (cita) { cerrar(); out.push(`<blockquote>${linea(cita[1])}</blockquote>`); continue; }
     const h = l.match(/^(#{1,4})\s+(.*)/);
     if (h) { cerrar(); out.push(`<h${h[1].length === 1 ? 3 : 4}>${linea(h[2])}</h${h[1].length === 1 ? 3 : 4}>`); continue; }
     const li = l.match(/^\s*(?:[-*]|\d+[.)])\s+(.*)/);
@@ -315,6 +377,69 @@ function md(txt) {
   cerrar();
   return out.join('');
 }
+// ------------------------------------------------------------------ Elfo Forense (agente Bedrock con herramientas)
+const elfo = { conversacion: [], ocupado: false };
+const NOMBRE_MODELO = (m) => (/sonnet-4-6/.test(m) ? 'Claude Sonnet 4.6' : /haiku-4-5/.test(m) ? 'Claude Haiku 4.5' : m || 'Bedrock');
+const PISTAS_ELFO = ['Leyendo la auditoría encadenada…', 'Consultando DynamoDB…', 'Comparando con la línea base de S3…', 'Cruzando firmas HMAC…', 'Atando cabos…'];
+// IDs citados por el agente: los de solicitud abren su historial
+const enlazarIds = (html) => html.replace(/\b(NAV-\d{4})\b/g, '<button type="button" class="id-cita" data-hi="$1">$1</button>');
+function burbujaElfo(html, clase = '') {
+  const d = document.createElement('div');
+  d.className = `elfo-msg ${clase}`;
+  d.innerHTML = html;
+  $('#elfo-chat').append(d);
+  const chat = $('#elfo-chat'); chat.scrollTo({ top: chat.scrollHeight, behavior: MOV_REDUCIDO ? 'auto' : 'smooth' });
+  return d;
+}
+async function preguntarElfo(pregunta) {
+  pregunta = String(pregunta || '').trim();
+  if (!pregunta || elfo.ocupado) return;
+  if (estado.rol === 'publico') { aviso('Ingrese la clave de Elfo o de Santa para consultar al Elfo Forense', 'error'); return; }
+  elfo.ocupado = true; $('#elfo-btn').disabled = true; $('#elfo-q').value = '';
+  const sug = $('#elfo-sug'); if (sug) sug.remove();
+  burbujaElfo(`<p>${esc(pregunta)}</p>`, 'yo');
+  const espera = burbujaElfo('<div class="pensando"><span></span><span></span><span></span><em>El elfo está investigando…</em></div>', 'agente');
+  let k = 0;
+  const giro = setInterval(() => { const em = espera.querySelector('em'); if (em) em.textContent = PISTAS_ELFO[k++ % PISTAS_ELFO.length]; }, 2200);
+  try {
+    const r = await api('POST', '/agente', { pregunta, conversacion: elfo.conversacion.slice(-6) });
+    const pasos = r.pasos.length ? `<ol class="elfo-pasos">${r.pasos.map((p) => `<li class="${p.ok ? '' : 'falla'}"><span>${esc(p.etiqueta)}</span><small>${p.ms} ms</small></li>`).join('')}</ol>` : '';
+    const prop = r.propuesta && r.propuesta.ids.length
+      ? `<div class="elfo-prop"><p><b>Propuesta:</b> restaurar ${r.propuesta.ids.length} registro(s) a su último estado legítimo: ${r.propuesta.ids.map((i) => `<code>${esc(i)}</code>`).join(' ')}</p>${estado.rol === 'santa' ? `<button type="button" class="ok mini" data-aprobar="${esc(r.propuesta.ids.join(','))}">Aprobar y restaurar</button>` : '<small>Solo Santa puede aprobarla.</small>'}</div>`
+      : '';
+    espera.innerHTML = `${pasos}<div class="informe">${enlazarIds(md(r.respuesta))}</div>${prop}<p class="elfo-meta">${esc(NOMBRE_MODELO(r.modelo))} en Amazon Bedrock. ${r.pasos.length} consultas en ${r.vueltas} rondas, ${(r.ms / 1000).toFixed(1)} s.</p>`;
+    elfo.conversacion.push({ rol: 'user', texto: pregunta.slice(0, 600) }, { rol: 'assistant', texto: String(r.respuesta).slice(0, 900) });
+  } catch (e) {
+    espera.innerHTML = `<p class="elfo-error">No pude terminar la investigación: ${esc(e.message)}. Prueba con una pregunta más concreta.</p>`;
+  } finally {
+    clearInterval(giro); elfo.ocupado = false; $('#elfo-btn').disabled = false;
+  }
+}
+function abrirElfo(abrir) {
+  const p = $('#elfo-panel'); const b = $('#elfo-abrir');
+  if (!p || p.hidden === !abrir) return;
+  p.hidden = !abrir; b.setAttribute('aria-expanded', String(abrir)); b.classList.toggle('abierto', abrir);
+  if (abrir) { b.classList.add('visto'); setTimeout(() => $('#elfo-q').focus(), 50); } else if (document.activeElement && p.contains(document.activeElement)) b.focus();
+}
+$('#elfo-abrir').onclick = () => abrirElfo($('#elfo-panel').hidden);
+$('#elfo-cerrar').onclick = () => abrirElfo(false);
+$('#elfo-panel').addEventListener('keydown', (ev) => { if (ev.key === 'Escape') abrirElfo(false); });
+$('#elfo-form').onsubmit = (ev) => { ev.preventDefault(); preguntarElfo($('#elfo-q').value); };
+$('#elfo-q').onkeydown = (ev) => { if (ev.key === 'Enter' && !ev.shiftKey) { ev.preventDefault(); preguntarElfo($('#elfo-q').value); } };
+$('#elfo-chat').onclick = (ev) => {
+  const b = ev.target.closest('button'); if (!b) return;
+  if (b.closest('#elfo-sug')) { preguntarElfo(b.textContent); return; }
+  if (b.dataset.hi) verHistorial(b.dataset.hi);
+  if (b.dataset.aprobar) conBoton(b, async () => {
+    if (estado.rol !== 'santa') throw new Error('Requiere la clave de Santa');
+    const ids = b.dataset.aprobar.split(',');
+    const res = await Promise.all(ids.map((id) => api('POST', `/restaurar/${encodeURIComponent(id)}`)));
+    const hechos = res.filter((x) => x.accion !== 'sin_cambios').length;
+    b.replaceWith(Object.assign(document.createElement('p'), { className: 'elfo-ok', textContent: `Santa aprobó: ${hechos} registro(s) restaurados y firmados de nuevo.` }));
+    aviso(`${hechos} registro(s) restaurados`, 'exito'); cargarDatos(); cargarIncidentes();
+  });
+};
+
 async function informe(id) {
   if (estado.rol !== 'santa') throw new Error('Requiere la clave de Santa');
   aviso('El elfo forense está redactando el informe con Amazon Bedrock…');
@@ -357,7 +482,94 @@ $('#btnReiniciar').onclick = (e) => conBoton(e.target, async () => {
   aviso(`Cargados ${r.cargados} registros en ${ms(r.duracion_ms)}. Raíz: ${r.linea_base.raiz.slice(0, 16)}…`, 'exito');
   cargarDatos(); cargarEvidencia();
 });
-$('#btnAlerta').onclick = (e) => conBoton(e.target, async () => { await api('POST', '/admin/probar-alerta'); aviso('Alerta enviada a SNS', 'exito'); });
+$('#btnAlerta').onclick = (e) => conBoton(e.target, async () => {
+  if (estado.rol !== 'santa') throw new Error('Requiere la clave de Santa');
+  await api('POST', '/admin/probar-alerta');
+  alertaGuardian({ prueba: true });
+});
+
+// ------------------------------------------------------------------ Alerta del Guardián
+const CAMPANA = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>';
+const ESCUDO = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>';
+// Guirnalda: la misma metáfora del árbol y del correo. Cada luz es una solicitud firmada;
+// en un ataque algunas parpadean y se apagan, al repararse se encienden una tras otra.
+const COLORES_LUZ = ['#F2B544', '#C93446', '#17785F', '#2E6CAD'];
+function guirnalda(tipo, afectados = 0) {
+  const n = 13; const caida = [3, 9, 14, 17, 18, 17, 14, 9, 3];
+  const apagadas = new Set();
+  if (tipo === 'ataque') { const k = Math.max(2, Math.min(n - 4, Math.ceil(afectados / 4))); for (let j = 0; j < k; j++) apagadas.add(Math.min(n - 1, Math.round(((j + 0.5) * n) / k))); }
+  if (tipo === 'critico') for (let i = 1; i < n; i += 2) apagadas.add(i);
+  let luces = '';
+  for (let i = 0; i < n; i++) {
+    const c = tipo === 'critico' ? '#C93446' : COLORES_LUZ[i % COLORES_LUZ.length];
+    luces += `<i class="${apagadas.has(i) ? 'off' : ''}" style="--i:${i};--c:${c};--h:${caida[Math.round((i / (n - 1)) * (caida.length - 1))]}px"></i>`;
+  }
+  return `<div class="guirnalda" aria-hidden="true">${luces}</div>`;
+}
+let alertaActual = null; let alertaTimer = 0;
+function cerrarAlerta() {
+  const a = $('#alertaG'); clearTimeout(alertaTimer); alertaActual = null;
+  if (a.hidden) return;
+  if (MOV_REDUCIDO) { a.hidden = true; return; }
+  a.classList.add('sale'); a.addEventListener('animationend', () => { a.hidden = true; a.classList.remove('sale'); }, { once: true });
+}
+function alertaGuardian({ inc, prueba }) {
+  const a = $('#alertaG');
+  const mismo = alertaActual && inc && alertaActual === inc.incidente_id && !a.hidden;
+  const reparado = inc && ['autorreparado', 'revertido'].includes(inc.estado);
+  const critico = !prueba && !reparado && inc.severidad === 'critica';
+  a.className = `alerta-g${prueba ? ' prueba' : reparado ? ' reparado' : critico ? ' critico' : ''}`;
+  const num = (n, t) => (n ? `<li><b>${n}</b>${t}</li>` : '');
+  let titulo, meta, que, numeros = '', botones = '';
+  if (prueba) {
+    titulo = 'Alerta de prueba del Guardián';
+    meta = `Simulacro enviado a las ${new Date().toLocaleTimeString()}`;
+    que = 'Santa recibe en unos segundos una carta del Guardián con el mismo aviso. Así se verá cuando el Grinch lo intente de verdad.';
+  } else {
+    titulo = reparado ? 'Las luces volvieron a encenderse' : critico ? 'Alguien tocó un regalo señuelo' : 'El Grinch metió la mano en la lista';
+    meta = `${inc.incidente_id} · detectado ${hora(inc.detectado || inc.inicio)}${inc.mttd_ms != null ? ` en ${ms(inc.mttd_ms)}` : ''}`;
+    que = reparado
+      ? `El Guardián devolvió ${inc.reparados || 0} registros a su último estado legítimo${inc.mttr_ms ? ` en ${ms(inc.mttr_ms)}` : ''}. Santa ya tiene la carta con el detalle.`
+      : 'Hay solicitudes alteradas o borradas sin la firma de ningún elfo. Santa ya tiene la carta; puede rebobinar el incidente para encender de nuevo esas luces.';
+    numeros = `<ul class="numeros">${num(inc.modificados, 'modificadas')}${num(inc.eliminados, 'borradas')}${num(inc.inyectados, 'intrusas')}${num(inc.canarios, 'señuelos')}${num(inc.afectados, 'registros')}</ul>`;
+    botones = `<button class="sec mini" data-a="ver">Ver incidente</button>${!reparado && estado.rol === 'santa' ? '<button class="ok mini" data-a="reb">Rebobinar incidente</button>' : ''}`;
+  }
+  a.innerHTML = `${guirnalda(prueba ? 'prueba' : reparado ? 'reparado' : critico ? 'critico' : 'ataque', inc?.afectados || inc?.eventos || 0)}<div class="dentro"><div class="campana">${reparado ? ESCUDO : CAMPANA}</div><div>
+    <h3 id="alertaG-titulo">${esc(titulo)}</h3><p class="meta">${esc(meta)}</p><p class="que">${esc(que)}</p>${numeros}
+    <div class="botones">${botones}<button class="sec mini" data-a="cerrar">Cerrar</button></div></div></div>`;
+  if (!mismo) { a.hidden = false; a.style.animation = 'none'; void a.offsetWidth; a.style.animation = ''; }
+  alertaActual = inc ? inc.incidente_id : 'prueba';
+  clearTimeout(alertaTimer);
+  if (prueba || reparado) alertaTimer = setTimeout(cerrarAlerta, prueba ? 9000 : 14000);
+  a.onclick = (ev) => {
+    const b = ev.target.closest('button'); if (!b) return;
+    if (b.dataset.a === 'cerrar') cerrarAlerta();
+    if (b.dataset.a === 'ver') { irA('seguridad'); verIncidente(inc.incidente_id); cerrarAlerta(); }
+    if (b.dataset.a === 'reb') { irA('seguridad'); conBoton(b, () => rebobinar(inc.incidente_id)).then(cerrarAlerta); }
+  };
+}
+addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('#alertaG').hidden) cerrarAlerta(); });
+
+// Vigía: cada pocos segundos mira si hay incidentes nuevos (también los de un ataque por la AWS CLI)
+const vistos = new Map(); let vigiaListo = false;
+async function vigilar() {
+  if (document.hidden) return;
+  const l = await api('GET', '/incidentes').catch(() => null);
+  if (!l) return;
+  let cambio = false;
+  for (const i of l) {
+    const prev = vistos.get(i.incidente_id);
+    if (vigiaListo && (!prev || prev.estado !== i.estado || prev.eventos !== i.eventos)) {
+      cambio = true;
+      // Avisa si el incidente es nuevo, si recibió más eventos (el Grinch volvió) o si acaba de repararse
+      if (!prev || alertaActual === i.incidente_id || (i.eventos || 0) > (prev.eventos || 0) || (prev.estado !== i.estado && i.estado === 'autorreparado')) alertaGuardian({ inc: i });
+    }
+    vistos.set(i.incidente_id, i);
+  }
+  vigiaListo = true;
+  if (cambio) { cargarDatos(); if ($('#v-seguridad').classList.contains('activa')) cargarIncidentes(); }
+}
+setInterval(vigilar, 6000);
 async function cargarEvidencia() {
   try {
     const e = await api('GET', '/evidencias');

@@ -4,11 +4,11 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Navidad en la Nube · Taller del Polo Norte</title>
-  <meta name="theme-color" content="#0E1B2C">
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M16 3l9 13h-5l7 10H5l7-10H7z' fill='%235FE3B3'/%3E%3Ccircle cx='16' cy='4' r='3' fill='%23F4C35A'/%3E%3C/svg%3E">
+  <meta name="theme-color" content="#F4F8FB">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M16 3l9 13h-5l7 10H5l7-10H7z' fill='%2317785F'/%3E%3Ccircle cx='16' cy='4' r='3' fill='%23F2B544'/%3E%3C/svg%3E">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:ital,wght@0,400;0,700;1,400&family=IM+Fell+English:ital@0;1&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:ital,wght@0,400;0,700;1,400&family=Fraunces:opsz,wght@9..144,500..700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="estilos.css">
   <script src="config.js"></script>
 </head>
@@ -35,9 +35,12 @@
 <main>
   <!-- PANEL -->
   <section id="v-panel" class="vista activa">
+    <header class="portada p-santa">
+      <img src="img/santa.webp" alt="" fetchpriority="high" decoding="async">
+      <div class="portada-texto"><h1>Taller del Polo Norte</h1></div>
+    </header>
     <div class="heroe">
       <div class="heroe-texto">
-        <h1>Taller del Polo Norte</h1>
         <p class="lede">Cada luz del árbol es una solicitud firmada por los elfos. Si el Grinch la altera, se pone roja; si la borra, se apaga. El Guardián las vuelve a encender.</p>
         <p class="salud" id="salud">Contando luces…</p>
         <dl class="libro" id="kpis"></dl>
@@ -52,7 +55,10 @@
 
   <!-- SOLICITUDES -->
   <section id="v-solicitudes" class="vista">
-    <h1 class="titulo-vista">Solicitudes de regalos</h1>
+    <header class="portada p-renos">
+      <img src="img/renos.webp" alt="" loading="lazy" decoding="async">
+      <div class="portada-texto"><h1>Solicitudes de regalos</h1><p>Destinatarios, regalos y estado de cada entrega.</p></div>
+    </header>
     <div class="filtros">
       <label class="buscar"><span class="sr">Buscar</span><input id="f-texto" type="search" placeholder="Buscar por ID, nombre, ciudad o regalo"></label>
       <label><span class="sr">País</span><select id="f-pais"><option value="">Todos los países</option></select></label>
@@ -68,6 +74,10 @@
 
   <!-- SEGURIDAD -->
   <section id="v-seguridad" class="vista">
+    <header class="portada p-grinch">
+      <img src="img/grinch.webp" alt="" loading="lazy" decoding="async">
+      <div class="portada-texto"><h1>Centro anti-Grinch</h1><p>Ataca la lista y mira cómo el Guardián la recupera.</p></div>
+    </header>
     <ol class="flujo" id="flujo" aria-label="Qué pasa cuando el Grinch ataca">
       <li data-paso="ataque"><b>Ataque</b><small>Escritura directa en DynamoDB</small></li>
       <li data-paso="stream"><b>DynamoDB Streams</b><small>Captura cada cambio</small></li>
@@ -107,22 +117,56 @@
 
   <!-- INTEGRIDAD -->
   <section id="v-integridad" class="vista">
-    <h1 class="titulo-vista">Integridad y evidencias</h1>
+    <header class="portada p-elfos">
+      <img src="img/elfos.webp" alt="" loading="lazy" decoding="async">
+      <div class="portada-texto"><h1>Integridad y evidencias</h1><p>Compara los datos de hoy con la línea base inmutable de S3.</p></div>
+    </header>
     <div class="acciones">
       <button id="btnVerificar">Verificar integridad ahora</button>
       <button id="btnRestTodo" class="ok">Restaurar todo lo alterado</button>
       <button id="btnReiniciar" class="sec">Reiniciar datos de la demo</button>
-      <button id="btnAlerta" class="sec">Probar alerta SNS</button>
+      <button id="btnAlerta" class="sec">Probar alerta</button>
     </div>
     <div id="resVerif"></div>
     <section class="hoja"><h2>Línea base inmutable (S3 Object Lock)</h2><div id="evidencia"></div></section>
   </section>
 </main>
 
+<!-- Chat flotante del Elfo Forense (solo en el Centro anti-Grinch) -->
+<div class="elfo-flota" id="elfoFlota" hidden>
+  <section id="elfo-panel" class="elfo-panel" role="dialog" aria-labelledby="elfo-titulo" hidden>
+    <header class="elfo-cab">
+      <img src="img/elfo.png" alt="" width="44" height="44">
+      <div><h2 id="elfo-titulo">Elfo Forense</h2><p>Agente de Amazon Bedrock con herramientas</p></div>
+      <button type="button" id="elfo-cerrar" class="elfo-x" aria-label="Cerrar el chat">×</button>
+    </header>
+    <div class="elfo-chat" id="elfo-chat" aria-live="polite">
+      <div class="elfo-msg agente intro"><p>Hola, soy el Elfo Forense. Investigo los ataques del Grinch consultando la auditoría encadenada, DynamoDB y la línea base de S3, y te digo qué registros respaldan cada conclusión.</p><p>Solo leo datos: si hay que restaurar algo, Santa lo aprueba.</p></div>
+      <div class="elfo-sug" id="elfo-sug">
+        <button type="button" class="sec mini">¿Qué hizo el Grinch en el último ataque?</button>
+        <button type="button" class="sec mini">¿Queda algún registro alterado o borrado ahora mismo?</button>
+        <button type="button" class="sec mini">¿A qué niños menores de 8 años les afectaron los ataques?</button>
+        <button type="button" class="sec mini">¿Alguien manipuló la cadena de auditoría?</button>
+        </div>
+    </div>
+    <form class="elfo-form" id="elfo-form">
+      <label class="sr" for="elfo-q">Pregunta para el Elfo Forense</label>
+      <textarea id="elfo-q" rows="1" maxlength="600" placeholder="Pregunta sobre los ataques o los registros"></textarea>
+      <button id="elfo-btn" type="submit" aria-label="Enviar pregunta">Enviar</button>
+    </form>
+  </section>
+  <button type="button" id="elfo-abrir" class="elfo-lanzador" aria-expanded="false" aria-controls="elfo-panel">
+    <span class="elfo-etiqueta">Pregúntale al Elfo Forense</span>
+    <img src="img/elfo.png" alt="" width="68" height="68">
+    <span class="sr">Abrir el chat del Elfo Forense</span>
+  </button>
+</div>
+
 <footer class="pie-pagina">Serverless en AWS: DynamoDB, Lambda, API Gateway, S3 Object Lock, CloudFront, SNS, EventBridge, AWS Backup y Bedrock.</footer>
 
 <dialog id="dlg"><form method="dialog" id="dlgForm"></form></dialog>
-<div id="toast" role="status" aria-live="polite"></div>
+<div id="alertaG" class="alerta-g" role="alertdialog" aria-live="assertive" aria-labelledby="alertaG-titulo" hidden></div>
+<div id="toast" aria-live="polite"></div>
 <script src="fx.js"></script>
 <script src="app.js"></script>
 </body>
